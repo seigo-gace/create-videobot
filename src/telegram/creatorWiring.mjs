@@ -83,6 +83,7 @@ export function createVideoBotSourceModule({
   // The adopted product is always a pack catalog, never a paid-image
   // paywall. The Bot DM provides a native Telegram pack preview and Stars
   // invoice if a public Mini App origin has not been configured.
+  const stickerPreview=createStickerSalePreview({fetchSource:ports.fetchSource});
   const stickerTopicPublisher=
    
     typeof gateOwner.getVerifiedStickerTopic==='function'&&
@@ -93,7 +94,7 @@ export function createVideoBotSourceModule({
       verifyReview:gateOwner.verifyStickerReview,
       verifyRelease:gateOwner.verifyRelease,
       receiptStore:stickerTopicPosts,salesStore:stickerSalesStore,
-      catalogMode:true,
+      catalogMode:true,previewMedia:stickerPreview,
        createPaidCover:createStickerPaidCover({fetchSource:ports.fetchSource,maxSide:256})
     }):null;
   // STK-04: CreateVdobot owns its own public Topic entry message and pin.
@@ -328,7 +329,7 @@ export function createVideoBotSourceModule({
     api:telegramApi,sessionStore,screenTransport:screen,
     salesStore:stickerSalesStore,giftStore:stickerGifts,packInventory:stickerInventory,
     topicPublisher:stickerTopicPublisher,paidPhotoStore:stickerPaidPhoto,
-    stickerShopBaseUrl,previewMedia:createStickerSalePreview({fetchSource:ports.fetchSource}),
+    stickerShopBaseUrl,previewMedia:stickerPreview,
     publishSnapshot:async({sellerId,packName,priceStars,productId,sellerFeeAccepted})=>{
       const own=await stickerInventory.getOwnedPack(sellerId,packName);
       if(!own)throw Error('STICKER_SALE_PACK_OWNER_REQUIRED');
@@ -353,6 +354,7 @@ export function createVideoBotSourceModule({
     stickerHandler:stickerWizard.handle,
     stickerSalesHandler:stickerSales.handle,
     stickerSalesPayments:stickerSales.payments,
+    stickerTopicPreview:stickerTopicPublisher?.handlePreview,
     videoInvoiceHandler:videoInvoiceSales.handle,
     stickerPaidPhotoPurchase:stickerSales.paidMediaPurchase
   });
@@ -363,6 +365,6 @@ export function createVideoBotSourceModule({
     handleTelegramWebhook,
     // Named components for deterministic Source/isolated DB verification.
     listingStore,sessionStore,receiptStore,videoInvoiceStore,videoInvoiceSales,starsLedger,unifiedStarsSales,creatorRefundReconciler,updateStore,
-    stickerInventory,stickerSalesStore,stickerPaidPhoto,stickerGifts,stickerTopicPosts,stickerWizard,ensureStickerEntryPin,publishListing,handleCreatorUpdate
+    stickerInventory,stickerSalesStore,stickerPaidPhoto,stickerGifts,stickerTopicPosts,stickerTopicPublisher,stickerWizard,ensureStickerEntryPin,publishListing,handleCreatorUpdate
   });
 }

@@ -32,6 +32,18 @@ function catalogText({product,description=''}={}){
  return '🎨 '+product.title+'\n⭐ '+Number(product.price_stars)+' Stars · '+items.length+'個'+
    (description?'\n'+description:'');
 }
+function previewCaption(product,index,description=''){
+ validProduct(product);
+ const items=typeof product.items==='string'?JSON.parse(product.items):product.items;
+ if(!Array.isArray(items)||items.length<1||items.length>200||!Number.isSafeInteger(index)||index<0||index>=items.length)throw Error('STICKER_TOPIC_PREVIEW_INDEX');
+ return '🎨 '+product.title+'\nプレビュー：'+(index+1)+' / '+items.length+'\n販売価格：'+Number(product.price_stars)+' ⭐'+(description?'\n'+description:'');
+}
+function previewKeyboard(product,index,url){
+ const n=typeof product.items==='string'?JSON.parse(product.items).length:product.items.length;
+ if(!/^https:\/\/t\.me\/\$[A-Za-z0-9_-]+$/.test(url))throw Error('STICKER_PUBLIC_INVOICE_INVALID');
+ const nav=(text,i)=>({text,callback_data:'stkpage:'+product.product_id+':'+i});
+ return {inline_keyboard:[[nav('⬅️',(index+n-1)%n),{text:'⭐ 購入',url},nav('➡️',(index+1)%n)]]};
+}
 function catalogKeyboard(product,username){
  validProduct(product);
  // Do not expose the native addstickers/addemoji URL before purchase.
@@ -68,12 +80,30 @@ export function topicMessageLink(chatId,messageId){
  return 'https://t.me/c/'+String(Math.abs(chatId)).slice(3)+'/'+messageId;
 }
 export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic,
-  verifyMembership,verifyRelease,verifyReview,receiptStore,salesStore,createPaidCover,catalogMode=false}={}){
+  verifyMembership,verifyRelease,verifyReview,receiptStore,salesStore,createPaidCover,catalogMode=false,previewMedia=null}={}){
  if(typeof telegramApi!=='function'||typeof getVerifiedStickerTopic!=='function'||
     typeof verifyMembership!=='function'||typeof verifyRelease!=='function'||
     typeof verifyReview!=='function'||typeof createPaidCover!=='function'||typeof receiptStore?.claim!=='function'||
     typeof receiptStore?.getOwned!=='function'||typeof salesStore?.getPublished!=='function')
    throw Error('STICKER_TOPIC_TRUSTED_OWNER_MISSING');
+ const native=catalogMode&&typeof previewMedia==='function';
+ const getItems=p=>typeof p.items==='string'?JSON.parse(p.items):p.items;
+ const invoiceFor=async product=>{
+   const receipt=await receiptStore.getPublic(product.product_id);
+   if(!receipt||!['sending','sent'].includes(receipt.status))throw Error('STICKER_PUBLIC_RECEIPT_REQUIRED');
+   if(receipt.public_invoice_url)return receipt.public_invoice_url;
+   const url=await telegramApi('createInvoiceLink',{title:product.title.slice(0,32),
+     description:'ステッカーパック固定版の素材一式。支払いで購入条件に同意します。通常の自己都合返金なし（正当な異議申立てを除く）。',
+     payload:'stkpub:'+product.product_id,currency:'XTR',prices:[{label:product.title.slice(0,32),amount:Number(product.price_stars)}]});
+   return receiptStore.publicInvoice(product.product_id,url);
+ };
+ const mediaFor=async(product,index)=>{
+   const item=getItems(product)[index];
+   if(!item)throw Error('STICKER_TOPIC_PREVIEW_INDEX');
+   const media=await previewMedia({productId:product.product_id,index,item});
+   if(!['photo','animation'].includes(media?.type)||!(media.bytes instanceof Uint8Array)||!media.bytes.length)throw Error('STICKER_TOPIC_PREVIEW_INVALID');
+   return media;
+ };
  const identity=async()=>{
    const me=await telegramApi('getMe',{});
    if(me?.is_bot!==true||!Number.isSafeInteger(me.id)||me.id<=0)
@@ -108,11 +138,12 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
    const {product,topic}=await guard({sellerId,productId});
    const bot=await identity();
    await assertOwnPostingAccess({topic,botId:bot.id});
-   const text=catalogMode?catalogText({product,description}):
+   const legacyText=catalogMode?catalogText({product,description}):
      stickerPaidCaption({product,description});
+   const text=native?previewCaption(product,0,description):legacyText;
    // Preview a real registered item without handing out the sticker file.
-   const cover=await createPaidCover(product);
-   if(!(cover instanceof Uint8Array)||cover.byteLength<1||cover.byteLength>10000000)
+   const cover=native?await mediaFor(product,0):await createPaidCover(product);
+   if(!native&&(!(cover instanceof Uint8Array)||cover.byteLength<1||cover.byteLength>10000000))
      throw Error('STICKER_PAID_PHOTO_COVER_INVALID');
    const claimed=await receiptStore.claim({productId,sellerId,topic,text});
    if(!claimed.claimed){
@@ -123,7 +154,10 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
      throw Error('STICKER_TOPIC_POST_NEEDS_RECONCILE');
    }
    try{
-     const sent=catalogMode?
+     const sent=native?await telegramApi(cover.type==='photo'?'sendPhoto':'sendAnimation',{
+         chat_id:topic.chatId,message_thread_id:topic.threadId,[cover.type]:'attach://sticker_preview',sticker_preview_bytes:cover.bytes,
+         caption:text,protect_content:true,reply_markup:previewKeyboard(product,0,await invoiceFor(product))
+       }):catalogMode?
        await telegramApi('sendPhoto',{
          chat_id:topic.chatId,message_thread_id:topic.threadId,
          photo:'attach://sticker_cover',sticker_cover_bytes:cover,
@@ -164,10 +198,11 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
    if(!product||String(product.seller_user_id)!==String(sellerId))
      throw Error('STICKER_TOPIC_PRODUCT_OWNER_MISMATCH');
    await identity();
-   const text=catalogMode?catalogText({product,description}):stickerPaidCaption({product,description});
+   const legacyText=catalogMode?catalogText({product,description}):stickerPaidCaption({product,description});
+   const text=native?previewCaption(product,0,description):legacyText;
    const target={chat_id:Number(current.chat_id),message_id:Number(current.telegram_message_id)};
    try{
-     const r=catalogMode?await telegramApi('editMessageCaption',{
+     const r=native?await renderExisting(product,current,0,description):catalogMode?await telegramApi('editMessageCaption',{
         ...target,caption:text,
         reply_markup:catalogKeyboard(product,(await identity()).username)
        }):await telegramApi('editMessageCaption',{...target,caption:text});
@@ -184,6 +219,60 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
      await receiptStore.unknown(productId,sellerId).catch(()=>{});
      throw Error('STICKER_TOPIC_EDIT_RESULT_UNKNOWN');
    }
+ }
+ async function renderExisting(product,receipt,index,description=''){
+   const media=await mediaFor(product,index),url=await invoiceFor(product),bot=await identity();
+   const caption=previewCaption(product,index,description),markup=previewKeyboard(product,index,url);
+   const r=await telegramApi('editMessageMedia',{chat_id:Number(receipt.chat_id),message_id:Number(receipt.telegram_message_id),
+     media:{type:media.type,media:'attach://sticker_preview',caption},sticker_preview_bytes:media.bytes,reply_markup:markup});
+   if(r?.alreadyCurrent!==true&&(r?.message_id!==Number(receipt.telegram_message_id)||r?.chat?.id!==Number(receipt.chat_id)||
+      r?.message_thread_id!==Number(receipt.message_thread_id)||r?.from?.id!==bot.id))throw Error('STICKER_TOPIC_EDIT_NOT_CONFIRMED');
+   return r;
+ }
+ function descriptionOf(product,receipt){
+   const old=catalogText({product}),now=previewCaption(product,0);
+   const text=String(receipt.display_text??'');
+   if(text===old||text===now)return '';
+   if(text.startsWith(old+'\n'))return text.slice(old.length+1);
+   if(text.startsWith(now+'\n'))return text.slice(now.length+1);
+   return null;
+ }
+ async function handlePreview(update){
+   const cb=update?.callback_query,match=/^stkpage:(sp_[a-f0-9]{24}):([0-9]{1,3})$/.exec(cb?.data??'');
+   if(!match)return {handled:false};
+   if(!native)return {handled:true,unavailable:true};
+   const m=cb.message;
+   if(typeof cb.id!=='string'||!Number.isSafeInteger(cb.from?.id)||cb.from.id<=0)return {handled:true,invalid:true};
+   await telegramApi('answerCallbackQuery',{callback_query_id:cb.id});
+   const product=await salesStore.getPublished(match[1]),receipt=await receiptStore.getPublic(match[1]);
+   if(!product||product.status!=='published'||receipt?.status!=='sent'||!receipt.public_invoice_url||
+      m?.chat?.type!=='supergroup'||m.chat.id!==Number(receipt.chat_id)||m.message_id!==Number(receipt.telegram_message_id)||
+      m.message_thread_id!==Number(receipt.message_thread_id)||m.from?.id!==(await identity()).id)return {handled:true,stale:true};
+   const index=Number(match[2]),description=descriptionOf(product,receipt);
+   if(index>=getItems(product).length||description===null)return {handled:true,stale:true};
+   await renderExisting(product,receipt,index,description);
+   return {handled:true,index};
+ }
+ async function migratePublished({chatId,threadId}={}){
+   if(!native)throw Error('STICKER_TOPIC_NATIVE_PREVIEW_REQUIRED');
+   const verified=topicGuard(await getVerifiedStickerTopic({purpose:'sticker'}));
+   if(verified.chatId!==chatId||verified.threadId!==threadId||await verifyRelease({purpose:'sticker',chatId,threadId})!==true)
+     throw Error('STICKER_TOPIC_MIGRATION_DESTINATION_INVALID');
+   const bot=await identity();await assertOwnPostingAccess({topic:verified,botId:bot.id});
+   const rows=await receiptStore.listPublishedPosts({chatId,threadId});
+   let updated=0,skipped=0,failed=0;
+   for(const row of rows){
+     try{
+       const product=await salesStore.getPublished(row.product_id);
+       if(!product||product.status!=='published'||String(product.seller_user_id)!==String(row.seller_user_id)){skipped++;continue;}
+       const description=descriptionOf(product,row);
+       if(description===null){skipped++;continue;}
+       await renderExisting(product,row,0,description);
+       await receiptStore.edited(row.product_id,Number(row.seller_user_id),previewCaption(product,0,description));
+       updated++;
+     }catch{failed++;}
+   }
+   return {total:rows.length,updated,skipped,failed};
  }
  async function remove({sellerId,productId}={}){
    const current=await receiptStore.getOwned(productId,sellerId);
@@ -202,5 +291,5 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
      throw Error('STICKER_TOPIC_DELETE_RESULT_UNKNOWN');
    }
  }
- return Object.freeze({publish,edit,remove});
+ return Object.freeze({publish,edit,remove,handlePreview,migratePublished});
 }

@@ -51,6 +51,7 @@ export function createCreatorBotUpdateHandler(options={}) {
       if(typeof options.videoInvoiceHandler!=='function')throw Error('VIDEO_INVOICE_HANDLER_MISSING');
       return options.videoInvoiceHandler(update);
     }
+    if(update?.callback_query?.data?.startsWith('stkpage:')&&typeof options.stickerTopicPreview==='function')return options.stickerTopicPreview(update);
     if (message && message.chat?.type !== 'private') return {handled:false};
     if (update?.callback_query && update.callback_query.message?.chat?.type !== 'private') return {handled:false};
     if(message?.chat?.type==='private' &&

@@ -150,3 +150,47 @@ test('Catalog mode shows actual sticker cover and purchase entry',async()=>{
  assert.equal(f.writes.some(x=>x.method==='sendPaidMedia'),false);
  assert.equal(f.writes.some(x=>x.method==='sendMessage'),false);
 });
+
+test('public sticker preview is the actual post, with shared payment URL and bound page edits',async()=>{
+ const product={product_id:productId,seller_user_id:42,status:'published',title:'Demo',price_stars:50,
+   items:[{file_id:'file1'},{file_id:'file2'}],management_fee_bps:3000,fee_policy_id:'sticker-admin-30-20261113',fee_terms_accepted_at:'yes'};
+ let receipt={product_id:productId,seller_user_id:42,chat_id:live.chatId,message_thread_id:live.threadId,
+   status:'sending',telegram_message_id:null,display_text:'',public_invoice_url:null};
+ const calls=[];
+ const response={message_id:507,chat:{id:live.chatId,type:'supergroup'},message_thread_id:live.threadId,is_topic_message:true,from:{id:901}};
+ const pub=createStickerTopicPublisher({catalogMode:true,
+   telegramApi:async(method,params)=>{calls.push({method,params});
+     if(method==='getMe')return {id:901,is_bot:true,username:'CreateVdobot'};
+     if(method==='getChat')return {id:live.chatId,type:'supergroup',is_forum:true};
+     if(method==='getChatMember')return {status:'administrator'};
+     if(method==='createInvoiceLink')return 'https://t.me/$public_ci';
+     if(['sendPhoto','sendAnimation','editMessageMedia'].includes(method))return response;
+     if(method==='answerCallbackQuery')return true;
+     throw Error('UNEXPECTED '+method);
+   },
+   getVerifiedStickerTopic:async()=>live,verifyMembership:async()=>true,verifyReview:async()=>true,verifyRelease:async()=>true,
+   receiptStore:{claim:async({text})=>{receipt.display_text=text;return {claimed:true};},getOwned:async()=>receipt,getPublic:async()=>receipt,
+     publicInvoice:async(_p,url)=>receipt.public_invoice_url=url,recorded:async(_p,_s,id)=>{receipt.status='sent';receipt.telegram_message_id=id;},
+     unknown:async()=>{},edited:async(_p,_s,text)=>{receipt.display_text=text;},listPublishedPosts:async()=>[receipt]},
+   salesStore:{getPublished:async()=>product},createPaidCover:async()=>{throw Error('legacy cover');},
+   previewMedia:async({index})=>({type:index?'animation':'photo',bytes:new Uint8Array([1])})
+ });
+ await pub.publish({sellerId:42,productId});
+ const post=calls.find(c=>c.method==='sendPhoto').params;
+ assert.equal(post.caption,'🎨 Demo\nプレビュー：1 / 2\n販売価格：50 ⭐');
+ assert.deepEqual(post.reply_markup.inline_keyboard[0].map(b=>b.text),['⬅️','⭐ 購入','➡️']);
+ assert.equal(post.reply_markup.inline_keyboard[0][1].url,'https://t.me/$public_ci');
+ assert.equal(calls.find(c=>c.method==='createInvoiceLink').params.payload,'stkpub:'+productId);
+ const callback={id:'page',from:{id:100},message:response,data:post.reply_markup.inline_keyboard[0][2].callback_data};
+ assert.equal((await pub.handlePreview({callback_query:{...callback,message:{...response,message_id:999}}})).stale,true);
+ assert.equal(calls.filter(c=>c.method==='editMessageMedia').length,0);
+ assert.equal((await pub.handlePreview({callback_query:callback})).index,1);
+ const edit=calls.find(c=>c.method==='editMessageMedia').params;
+ assert.equal(edit.message_id,507);assert.equal(edit.media.type,'animation');
+ assert.match(edit.media.caption,/2 \/ 2/);
+ assert.equal(calls.filter(c=>c.method==='createInvoiceLink').length,1);
+ receipt.display_text='🎨 Demo\n⭐ 50 Stars · 2個';
+ assert.deepEqual(await pub.migratePublished({chatId:live.chatId,threadId:live.threadId}),{total:1,updated:1,skipped:0,failed:0});
+ assert.equal(calls.filter(c=>c.method==='sendPhoto').length,1);
+ assert.equal(calls.filter(c=>c.method==='createInvoiceLink').length,1);
+});
