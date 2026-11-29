@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {convertStickerMedia} from '../src/stickers/mediaConverter.mjs';
+import {createStickerSalePreview} from '../src/stickers/shopPreview.mjs';
 const exec=promisify(execFile);
 async function ff(...args){await exec('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-y',...args],{timeout:30000});}
 
@@ -47,4 +48,25 @@ test('REAL FFmpeg MP4 -> <=3-second VP9 sticker and emoji, with no audio',async(
   assert.deepEqual([still.check.width,still.check.height],[512,384]);
  }finally{await s?.cleanup();await e?.cleanup();await still?.cleanup();await rm(dir,{recursive:true,force:true});}
 });
+}
+
+if(process.env.STICKER_FFMPEG_INTEGRATION==='1'){
+ test('REAL buyer previews are resized normal PNG and moving GIF, not registered sticker assets',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'cv-sale-preview-'));
+  try{
+   const jpg=join(dir,'original.jpg'),webm=join(dir,'original.webm');
+   await ff('-f','lavfi','-i','color=c=red:s=512x384:d=1','-frames:v','1',jpg);
+   await ff('-f','lavfi','-i','testsrc2=s=512x384:r=12:d=1','-c:v','libvpx-vp9',webm);
+   const preview=createStickerSalePreview({fetchSource:async id=>({path:id==='still'?jpg:webm,cleanup:async()=>{}})});
+   for(const [id,type,codec,index] of [['still','photo','png',0],['moving','animation','gif',1]]){
+    const result=await preview({productId:'sp_'+'a'.repeat(24),index,item:{file_id:id}});
+    assert.equal(result.type,type);
+    const path=join(dir,'preview.'+codec);await writeFile(path,result.bytes);
+    const probe=await exec('ffprobe',['-v','error','-count_frames','-select_streams','v:0','-show_entries','stream=codec_name,width,height,nb_read_frames','-of','json',path]);
+    const s=JSON.parse(probe.stdout).streams[0];
+    assert.equal(s.codec_name,codec);assert.deepEqual([s.width,s.height],[256,192]);
+    if(type==='animation')assert.ok(Number(s.nb_read_frames)>1);
+   }
+  }finally{await rm(dir,{recursive:true,force:true});}
+ });
 }

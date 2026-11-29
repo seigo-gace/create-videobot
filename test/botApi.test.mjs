@@ -160,3 +160,16 @@ test('local Bot API supports zero-copy sendVideo with the same bot and bounded r
  assert.equal(JSON.parse(observed.params.body).video,'file:///var/lib/telegram-bot-api/bot/file.mp4');
  assert.ok(observed.params.signal instanceof AbortSignal);
 });
+
+test('buyer preview upload uses normal GIF media multipart, not a sticker',async()=>{
+ const calls=[];
+ const api=createTelegramBotApi({token,fetchImpl:async(url,opts)=>{
+  calls.push({url,body:opts.body});return {status:200,json:async()=>({ok:true,result:{message_id:42}})};
+ }});
+ const bytes=new Uint8Array([71,73,70,56,57,97]);
+ await api('sendAnimation',{chat_id:81,animation:'attach://sticker_preview',sticker_preview_bytes:bytes,protect_content:true});
+ await api('editMessageMedia',{chat_id:81,message_id:42,media:{type:'animation',media:'attach://sticker_preview'},sticker_preview_bytes:bytes});
+ assert.equal(calls[0].body.get('protect_content'),'true');
+ assert.equal(calls[0].body.get('sticker_preview').type,'image/gif');
+ assert.equal(JSON.parse(calls[1].body.get('media')).type,'animation');
+});

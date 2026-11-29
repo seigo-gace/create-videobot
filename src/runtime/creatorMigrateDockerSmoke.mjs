@@ -17,13 +17,13 @@ if(process.env.CI_DOCKER_DB_TEST_ONLY!=='YES' ||
 const pool=new Pool({connectionString:process.env.CI_VIDEO_DB_DSN,max:1});
 try {
  const result=await applyCreatorSchema({pool});
- if(result.applied!==true||result.migrations!==23)throw new Error('twenty-three migrations not confirmed');
+ if(result.applied!==true||result.migrations!==24)throw new Error('twenty-four migrations not confirmed');
  const q=await pool.query("SELECT to_regclass('videobot_webhook_updates') IS NOT NULL AS webhook, to_regclass('videobot_stars_ledger') IS NOT NULL AS ledger, to_regclass('videobot_sticker_packs') IS NOT NULL AS packs, to_regclass('videobot_sticker_items') IS NOT NULL AS items, to_regclass('videobot_sticker_registration_receipts') IS NOT NULL AS receipts, to_regclass('videobot_sticker_products') IS NOT NULL AS products, to_regclass('videobot_sticker_orders') IS NOT NULL AS orders, to_regclass('videobot_sticker_delivery_items') IS NOT NULL AS deliveries, to_regclass('videobot_sticker_payment_support') IS NOT NULL AS support, to_regclass('videobot_sticker_topic_posts') IS NOT NULL AS topic_posts, to_regclass('videobot_sticker_gifts') IS NOT NULL AS gifts, to_regclass('videobot_sticker_gift_delivery_items') IS NOT NULL AS gift_deliveries, to_regclass('videobot_sticker_refunds') IS NOT NULL AS sticker_refunds");
  if(q.rows.length!==1||!Object.values(q.rows[0]).every(v=>v===true))
    throw new Error('Docker-installed schema not readable');
  // A second real transaction must be idempotent on a migrated database.
  const repeat=await applyCreatorSchema({pool});
- if(repeat.applied!==true||repeat.migrations!==23)throw new Error('schema re-application invalid');
+ if(repeat.applied!==true||repeat.migrations!==24)throw new Error('schema re-application invalid');
  // Verify the durable owner-ordered inbox against REAL PostgreSQL.
  const queue=createPostgresOwnerUpdateQueue(pool);
  const updates=[
@@ -197,19 +197,29 @@ try {
  if(!order.newOrder||second.newOrder||order.order_id!==second.order_id)
    throw new Error('STICKER_STARS_ORDER_IDEMPOTENCY_FAILED');
  const premature=await sales.checkPreCheckout({
-   invoice_payload:'stk:'+order.order_id,currency:'XTR',total_amount:50,from:{id:99}});
+   id:'ci_premature',invoice_payload:'stk:'+order.order_id,currency:'XTR',total_amount:50,from:{id:99}});
  if(premature)throw new Error('STICKER_STARS_PRECHECKOUT_BEFORE_INVOICE_ALLOWED');
  const begun=await sales.startInvoice(order.order_id,99);
  if(!begun||await sales.startInvoice(order.order_id,99)!==null)
    throw new Error('STICKER_STARS_DOUBLE_INVOICE_ALLOWED');
  const pre=await sales.checkPreCheckout({
-   invoice_payload:'stk:'+order.order_id,currency:'XTR',total_amount:50,from:{id:99}});
+   id:'ci_checkout',invoice_payload:'stk:'+order.order_id,currency:'XTR',total_amount:50,from:{id:99}});
  const wrongPrice=await sales.checkPreCheckout({
-   invoice_payload:'stk:'+order.order_id,currency:'XTR',total_amount:51,from:{id:99}});
+   id:'ci_wrong_price',invoice_payload:'stk:'+order.order_id,currency:'XTR',total_amount:51,from:{id:99}});
  const wrongBuyer=await sales.checkPreCheckout({
-   invoice_payload:'stk:'+order.order_id,currency:'XTR',total_amount:50,from:{id:98}});
+   id:'ci_wrong_buyer',invoice_payload:'stk:'+order.order_id,currency:'XTR',total_amount:50,from:{id:98}});
  if(!pre||wrongPrice||wrongBuyer)
    throw new Error('STICKER_STARS_PRECHECKOUT_VALIDATION_FAILED');
+ const deferred=await sales.reserveOrder({productId:sold.productId,buyerId:199,deferTerms:true});
+ const deferredTerms=async()=> (await pool.query('SELECT terms_accepted_at FROM videobot_sticker_orders WHERE order_id=$1',[deferred.order_id])).rows[0].terms_accepted_at;
+ if(await deferredTerms()!==null)throw Error('STICKER_PREVIEW_FALSE_CONSENT');
+ await sales.startInvoice(deferred.order_id,199);
+ await sales.invoiceLinkReady(deferred.order_id,199,'https://t.me/$ci_preview_invoice');
+ const cq={invoice_payload:'stk:'+deferred.order_id,currency:'XTR',total_amount:50,from:{id:199}};
+ const claims=await Promise.all([sales.checkPreCheckout({...cq,id:'ci_native_a'}),sales.checkPreCheckout({...cq,id:'ci_native_b'})]);
+ if(claims.filter(Boolean).length!==1||!await deferredTerms())throw Error('STICKER_PREVIEW_CHECKOUT_CAS');
+ if(!await sales.checkPreCheckout({...cq,id:claims[0]?'ci_native_a':'ci_native_b'}))throw Error('STICKER_CHECKOUT_REPLAY');
+ if((await sales.getOrderForProduct({productId:sold.productId,buyerId:199})).invoice_url!=='https://t.me/$ci_preview_invoice')throw Error('STICKER_PREVIEW_LINK_REUSE');
  await sales.invoiceSent(order.order_id,99,333);
  const payment={invoice_payload:'stk:'+order.order_id,
    currency:'XTR',total_amount:50,telegram_payment_charge_id:'ci_stk_charge_1'};
@@ -217,6 +227,8 @@ try {
  const replay=await sales.capturePayment({buyerId:99,successfulPayment:payment,updateId:1000});
  if(recorded.duplicate||!replay.duplicate)
    throw new Error('STICKER_STARS_DUPLICATE_PAYMENT_FAILED');
+ if(await sales.checkPreCheckout({id:'ci_paid_again',invoice_payload:'stk:'+order.order_id,currency:'XTR',total_amount:50,from:{id:99}}))
+   throw Error('STICKER_ALREADY_PAID_CHECKOUT_ALLOWED');
  const foreignPaid=await sales.getPaidOrder(order.order_id,98);
  if(foreignPaid!==null)throw new Error('STICKER_STARS_ENTITLEMENT_OWNER_BROKEN');
  const first=await sales.claimItem({orderId:order.order_id,buyerId:99,attempt:1,index:0});

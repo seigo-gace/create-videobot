@@ -30,7 +30,7 @@ function actor(update){
    throw Error('STICKER_SALE_OWNER_REQUIRED');
  return {userId:from.id,messageId:m.message_id};
 }
-export function createStickerSalesFlow({api,sessionStore,screenTransport,salesStore,packInventory,publishSnapshot,topicPublisher,giftStore,paidPhotoStore,stickerShopBaseUrl=null}={}){
+export function createStickerSalesFlow({api,sessionStore,screenTransport,salesStore,packInventory,publishSnapshot,topicPublisher,giftStore,paidPhotoStore,stickerShopBaseUrl=null,previewMedia=null}={}){
  if(typeof api!=='function'||typeof sessionStore?.read!=='function'||
     typeof sessionStore?.write!=='function'||typeof sessionStore?.setScreen!=='function'||
     typeof screenTransport?.show!=='function'||typeof salesStore?.reserveOrder!=='function'||
@@ -51,12 +51,14 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
   return url.origin;
  };
  const shopUrl=shopOrigin();
+ const nativePreview=typeof previewMedia==='function';
+ const invoiceLink=url=>typeof url==='string'&&/^https:\/\/t\.me\/\$[A-Za-z0-9_-]+$/.test(url)&&url.length<2048;
  const nativePackPreview=d=>{
    if(typeof d.packName!=='string'||!/^[A-Za-z0-9_]{1,64}$/.test(d.packName)||
       !['regular','custom_emoji'].includes(d.kind))return null;
    return 'https://t.me/'+(d.kind==='custom_emoji'?'addemoji/':'addstickers/')+d.packName;
  };
- async function show(userId,old,patch){
+ async function show(userId,old,patch,media=null){
    const revision=(old?.revision??0)+1,session={...old,...patch,revision};
    await sessionStore.write(userId,revision-1,session);
    const d=session.stickerSale??{},b=(name,action)=>button(name,action,revision);
@@ -106,18 +108,35 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
         [b('📦 同じ商品番号で続ける','sale:retry_publish')],
         [b('↩ メニューへ','sale:cancel')]];break;
     case 'sticker_sale_offer': {
-      const preview=nativePackPreview(d);
-      text='📦 '+d.title+'（版'+d.version+'）\n価格：'+d.price+' Stars'+
-        '\n\nパックの中身を確認してから購入してください。\n\n'+MONEY_TERMS;
-      keyboard=[
-        ...(shopUrl?[[{text:'🎨 パックの中身を見る',
-          web_app:{url:shopUrl+'/shop?product='+d.productId}}]]:
-          preview?[[{text:'📦 パックの中身を見る',url:preview}]]:[]),
-        [b('同意して購入へ','sale:accept')],
-        ...STAR_TOPUP_LINKS,
-        [b('↩ 戻る','sale:cancel')]
-      ];break;
+      if(nativePreview){
+        text='🎨 '+d.title+'\nプレビュー：'+(d.index+1)+' / '+d.count+'\n販売価格：'+d.price+' ⭐\n\n'+MONEY_TERMS;
+        keyboard=[[b('⬅️','sale:preview_prev'),{text:'⭐ 購入',url:d.invoiceUrl},b('➡️','sale:preview_next')],
+          [b('パック一覧へ戻る','sale:catalog')]];
+      }else{
+        // Compatibility for pre-existing integrations, never disclose a set URL.
+        text='📦 '+d.title+'（版'+d.version+'）\n価格：'+d.price+' Stars\n\n'+MONEY_TERMS;
+        keyboard=[...(shopUrl?[[{text:'🎨 パックの中身を見る',
+          web_app:{url:shopUrl+'/shop?product='+d.productId}}]]:[]),
+          [b('同意して購入へ','sale:accept')],...STAR_TOPUP_LINKS,[b('↩ 戻る','sale:cancel')]];
+      }break;
     }
+    case 'sticker_sale_catalog':
+      text='🎨 ステッカーパック一覧'+(d.catalog.length?'':'\n現在販売中のパックはありません。');
+      keyboard=[...d.catalog.map((p,i)=>[b(p.title.slice(0,45)+' · '+p.price_stars+' ⭐','sale:catalog_pick:'+i)]),
+        [...(d.offset>0?[b('⬅️','sale:catalog_prev')]:[]),...(d.hasNext?[b('➡️','sale:catalog_next')]:[])],
+        [b('📦 購入済み商品','sale:purchases')],[b('↩ メニューへ','sale:cancel')]].filter(row=>row.length);
+      break;
+    case 'sticker_sale_complete':
+      text='✅ 購入が完了しました！\n\n🎨 '+d.title+'\n📦 収録数：'+d.count+'個\n⭐ お支払い：'+d.price+' Stars\n\n'+
+        (d.registrationUrl?'下のボタンからステッカーパックを登録してご利用ください。':
+        '登録用パックを確認できませんでした。購入記録は保存されています。購入済み素材は無料で再取得できます。');
+      keyboard=[...(d.registrationUrl?[[{text:'➕ ステッカーパックを登録',url:d.registrationUrl}]]:
+        [[b('🔄 登録状態を確認','sale:registration_retry')],[b('📦 購入済み素材を受け取る','sale:download_owned')]]),
+        [b('パック一覧へ戻る','sale:catalog')]];break;
+    case 'sticker_sale_link_unavailable':
+      text='⭐ 購入画面を確認できません。二重請求を防ぐため、既存の請求書を確認してください。';
+      keyboard=[[b('🔄 購入状態を確認','sale:offer')],[b('決済サポート','sale:support')],
+        [b('パック一覧へ戻る','sale:catalog')]];break;
     case 'sticker_sale_agreed':
       text='購入内容：'+d.title+'\n価格：'+d.price+
         ' Stars\n購入条件を承諾しました。次にTelegram公式のStars請求へ進みます。';
@@ -189,7 +208,8 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
     default:throw Error('STICKER_SALE_SCREEN_INVALID');
    }
    const result=await screenTransport.show(userId,session.screenMessageId??null,{
-     text,reply_markup:{inline_keyboard:keyboard}});
+     text,reply_markup:{inline_keyboard:keyboard},...(media?{stickerSalePreview:media,
+       editStickerSalePreview:old?.screen==='sticker_sale_offer'&&old?.stickerSale?.productId===d.productId}: {})});
    if(result?.messageId!==session.screenMessageId)
      await sessionStore.setScreen(userId,revision,result.messageId);
    return {handled:true,revision,messageId:result?.messageId};
@@ -247,15 +267,78 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
      mode:'seller',packName,title:pack.title,kind:pack.kind
    }});
  }
+ async function showCatalog(userId,old,offset=0){
+   const rows=await salesStore.listPublished({offset});
+   return show(userId,old,{screen:'sticker_sale_catalog',stickerSale:{mode:'buyer',
+      offset,catalog:rows.slice(0,10),hasNext:rows.length>10}});
+ }
+ async function showPurchaseComplete(userId,orderId){
+   const order=await salesStore.getPaidOrder(orderId,userId);
+   if(!order)throw Error('STICKER_SALE_ENTITLEMENT_REQUIRED');
+   const items=typeof order.items==='string'?JSON.parse(order.items):order.items;
+   const url=nativePackPreview({packName:order.pack_name,kind:order.kind});
+   let registrationUrl=null;
+   if(url){
+     try{
+       const set=await api('getStickerSet',{name:order.pack_name});
+       if(set?.name===order.pack_name&&set.sticker_type===order.kind&&
+          Array.isArray(set.stickers)&&set.stickers.length===items.length&&
+          set.stickers.every((s,i)=>s.file_unique_id===items[i].file_unique_id))registrationUrl=url;
+     }catch{/* Paid snapshot is still available through existing redelivery. */}
+   }
+   const old=await sessionStore.read(userId);
+   return show(userId,old,{screen:'sticker_sale_complete',stickerSale:{mode:'buyer',
+     orderId,productId:order.product_id,title:order.title,count:items.length,
+     price:Number(order.price_stars),registrationUrl}});
+ }
+ async function prepareNativeInvoice(userId,product){
+   const order=await salesStore.reserveOrder({productId:product.product_id,buyerId:userId,deferTerms:true});
+   if(order.invoice_state==='paid')return {paid:true,orderId:order.order_id};
+   if(order.invoice_state==='link_ready'&&invoiceLink(order.invoice_url))
+     return {url:order.invoice_url,orderId:order.order_id};
+   if(order.invoice_state!=='prepared')return {orderId:order.order_id};
+   const claimed=await salesStore.startInvoice(order.order_id,userId);
+   if(!claimed)return {orderId:order.order_id};
+   try{
+     const url=await api('createInvoiceLink',{
+       title:String(product.title).slice(0,32),
+       description:'ステッカーパック固定版の素材一式。支払いで購入条件に同意します。通常の自己都合返金なし（正当な異議申立てを除く）。',
+       payload:'stk:'+order.order_id,currency:'XTR',
+       prices:[{label:String(product.title).slice(0,32),amount:Number(claimed.price_stars)}]});
+     if(!invoiceLink(url))throw Error('STICKER_INVOICE_LINK_INVALID');
+     await salesStore.invoiceLinkReady(order.order_id,userId,url);
+     return {url,orderId:order.order_id};
+   }catch{
+     await salesStore.invoiceUnknown(order.order_id);
+     return {orderId:order.order_id};
+   }
+ }
+ async function showBuyerPreview(userId,old,product,index=0){
+   const existing=await salesStore.getOrderForProduct({productId:product.product_id,buyerId:userId});
+   if(existing?.invoice_state==='paid')return showPurchaseComplete(userId,existing.order_id);
+   if(product.status!=='published')return {handled:true,unavailable:true};
+   const items=typeof product.items==='string'?JSON.parse(product.items):product.items;
+   if(!Array.isArray(items)||!items.length||items.length>200)throw Error('STICKER_CATALOG_ITEMS_INVALID');
+   index=(index+items.length)%items.length;
+   const media=await previewMedia({productId:product.product_id,index,item:items[index]});
+   const invoice=await prepareNativeInvoice(userId,product);
+   if(invoice.paid)return showPurchaseComplete(userId,invoice.orderId);
+   const draft={mode:'buyer',productId:product.product_id,title:product.title,
+     version:product.version,price:Number(product.price_stars),count:items.length,index,
+     invoiceUrl:invoice.url??null,orderId:invoice.orderId};
+   if(!invoice.url)return show(userId,old,{screen:'sticker_sale_link_unavailable',stickerSale:draft});
+   return show(userId,old,{screen:'sticker_sale_offer',stickerSale:draft},media);
+ }
  async function openOffer(userId,productId){
    if(!validId(productId))return {handled:true,invalidProduct:true};
    const product=await salesStore.getPublished(productId);
-   if(!product||product.status!=='published')
+   if(!product||(!nativePreview&&product.status!=='published'))
      return {handled:true,unavailable:true};
    const old=await sessionStore.read(userId);
    if(old?.stickerPending||old?.stickerEditPending)return {handled:true,locked:true};
    if(paidPhotoStore&&await paidPhotoStore.getEntitlement({buyerId:userId,productId}))
       return paidPhotoFlow.claim(userId,productId);
+   if(nativePreview)return showBuyerPreview(userId,old,product);
     return show(userId,old,{screen:'sticker_sale_offer',stickerSale:{
      mode:'buyer',productId:product.product_id,title:product.title,
      version:product.version,price:Number(product.price_stars),
@@ -408,7 +491,10 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
      buyerId:userId,successfulPayment:sp,updateId:update.update_id});
    // A verified paid receipt MUST be acknowledged even if Telegram delivery
    // fails: payment retry must never become a second charge.
-   try{await receiveOrder(userId,saved.orderId,1);}catch{/* paid receipt stays durable */}
+   try{
+     if(nativePreview){if(!saved.duplicate)await showPurchaseComplete(userId,saved.orderId);}
+     else await receiveOrder(userId,saved.orderId,1);
+   }catch{/* paid receipt stays durable */}
    return {handled:true,paymentRecorded:true,duplicate:saved.duplicate};
  }
  async function handle(update){
@@ -606,8 +692,27 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
      catch{return show(userId,await sessionStore.read(userId),{
        screen:'sticker_sale_publish_unknown'});}
    }
+   if(nativePreview&&action==='sale:catalog')return showCatalog(userId,old);
+   if(nativePreview&&old.screen==='sticker_sale_catalog'){
+     if(action==='sale:catalog_prev')return showCatalog(userId,old,Math.max(0,d.offset-10));
+     if(action==='sale:catalog_next'&&d.hasNext)return showCatalog(userId,old,d.offset+10);
+     if(action.startsWith('sale:catalog_pick:')){
+       const entry=d.catalog?.[Number(action.slice('sale:catalog_pick:'.length))];
+       if(entry)return openOffer(userId,entry.product_id);
+     }
+   }
+   if(nativePreview&&old.screen==='sticker_sale_offer'&&['sale:preview_prev','sale:preview_next'].includes(action)){
+     const product=await salesStore.getPublished(d.productId);
+     if(!product)return {handled:true,unavailable:true};
+     return showBuyerPreview(userId,old,product,d.index+(action==='sale:preview_prev'?-1:1));
+   }
+   if(nativePreview&&old.screen==='sticker_sale_complete'&&action==='sale:registration_retry')
+     return showPurchaseComplete(userId,d.orderId);
+   if(nativePreview&&old.screen==='sticker_sale_complete'&&action==='sale:download_owned')
+     return receiveOrder(userId,d.orderId,1);
    if(action==='sale:offer'&&d.mode==='buyer')
      return openOffer(userId,d.productId);
+   if(nativePreview&&['sale:accept','sale:pay'].includes(action)&&d.mode==='buyer')return openOffer(userId,d.productId);
    if(action==='sale:accept'&&old.screen==='sticker_sale_offer')
      return show(userId,old,{screen:'sticker_sale_agreed',
        stickerSale:{...d,accepted:true}});

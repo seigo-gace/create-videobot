@@ -23,6 +23,7 @@ import {createPostgresStickerPaidPhoto} from '../stickers/pgStickerPaidPhoto.mjs
 import {createPostgresStickerGifts} from '../stickers/pgStickerGifts.mjs';
 import {createPostgresStickerTopicPosts} from '../stickers/pgStickerTopicPosts.mjs';
 import {createStickerTopicPublisher} from '../stickers/topicPublication.mjs';
+import {createStickerSalePreview} from '../stickers/shopPreview.mjs';
 import {createStickerPaidCover} from '../stickers/stickerPaidCover.mjs';
 import {createCreatorStickerTopicEntryPin} from '../stickers/creatorTopicEntryPin.mjs';
 import {createPostgresStickerEntryPin} from '../stickers/pgStickerEntryPin.mjs';
@@ -93,7 +94,7 @@ export function createVideoBotSourceModule({
       verifyRelease:gateOwner.verifyRelease,
       receiptStore:stickerTopicPosts,salesStore:stickerSalesStore,
       catalogMode:true,
-       createPaidCover:createStickerPaidCover({fetchSource:ports.fetchSource})
+       createPaidCover:createStickerPaidCover({fetchSource:ports.fetchSource,maxSide:256})
     }):null;
   // STK-04: CreateVdobot owns its own public Topic entry message and pin.
   // GateApp supplies only the verified read-only Topic address and does not
@@ -327,7 +328,7 @@ export function createVideoBotSourceModule({
     api:telegramApi,sessionStore,screenTransport:screen,
     salesStore:stickerSalesStore,giftStore:stickerGifts,packInventory:stickerInventory,
     topicPublisher:stickerTopicPublisher,paidPhotoStore:stickerPaidPhoto,
-    stickerShopBaseUrl,
+    stickerShopBaseUrl,previewMedia:createStickerSalePreview({fetchSource:ports.fetchSource}),
     publishSnapshot:async({sellerId,packName,priceStars,productId,sellerFeeAccepted})=>{
       const own=await stickerInventory.getOwnedPack(sellerId,packName);
       if(!own)throw Error('STICKER_SALE_PACK_OWNER_REQUIRED');

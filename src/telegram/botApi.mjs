@@ -2,7 +2,7 @@
  * Telegram Bot API HTTPS transport. Only explicit allowed methods are exposed.
  * Do not log request URL: it contains the Bot Token.
  */
-const METHODS = new Set(['editMessageCaption', 'editMessageMedia', 'editMessageReplyMarkup', 'getMe', 'sendPaidMedia', 'sendPhoto', 'sendVideo', 'sendMediaGroup', 'deleteMessage', 'getFile', 'getStarTransactions', 'getMyStarBalance', 'getMyName', 'getMyDescription', 'getMyShortDescription', 'getMyCommands', 'deleteMyCommands', 'getChatMenuButton', 'setChatMenuButton', 'getWebhookInfo', 'getUpdates', 'setWebhook', 'setMyName', 'setMyDescription', 'setMyShortDescription', 'setMyCommands', 'sendMessage', 'editMessageText', 'answerCallbackQuery', 'uploadStickerFile', 'getStickerSet', 'createNewStickerSet', 'addStickerToSet', 'replaceStickerInSet', 'deleteStickerFromSet', 'setStickerPositionInSet', 'setStickerEmojiList', 'setStickerSetTitle', 'deleteStickerSet', 'sendInvoice', 'createInvoiceLink', 'answerPreCheckoutQuery', 'sendSticker', 'getChat', 'getChatMember', 'pinChatMessage']);
+const METHODS = new Set(['editMessageCaption', 'editMessageMedia', 'editMessageReplyMarkup', 'getMe', 'sendPaidMedia', 'sendPhoto', 'sendAnimation', 'sendVideo', 'sendMediaGroup', 'deleteMessage', 'getFile', 'getStarTransactions', 'getMyStarBalance', 'getMyName', 'getMyDescription', 'getMyShortDescription', 'getMyCommands', 'deleteMyCommands', 'getChatMenuButton', 'setChatMenuButton', 'getWebhookInfo', 'getUpdates', 'setWebhook', 'setMyName', 'setMyDescription', 'setMyShortDescription', 'setMyCommands', 'sendMessage', 'editMessageText', 'answerCallbackQuery', 'uploadStickerFile', 'getStickerSet', 'createNewStickerSet', 'addStickerToSet', 'replaceStickerInSet', 'deleteStickerFromSet', 'setStickerPositionInSet', 'setStickerEmojiList', 'setStickerSetTitle', 'deleteStickerSet', 'sendInvoice', 'createInvoiceLink', 'answerPreCheckoutQuery', 'sendSticker', 'getChat', 'getChatMember', 'pinChatMessage']);
 export function createTelegramBotApi({token, fetchImpl=globalThis.fetch, timeoutMs=8000,
  baseUrl='https://api.telegram.org'}) {
  if(typeof token!=='string' || !/^\d+:[A-Za-z0-9_-]{30,}$/.test(token)) throw new Error('invalid Bot Token');
@@ -16,7 +16,23 @@ export function createTelegramBotApi({token, fetchImpl=globalThis.fetch, timeout
   // Telegram sticker-file upload is multipart, while all existing methods
   // remain JSON. Keep one authenticated/sanitized transport for both.
   let body,headers;
-  if((method==='sendPaidMedia'||method==='sendPhoto')&&params.sticker_cover_bytes!==undefined){
+  if(params.sticker_preview_bytes!==undefined){
+    const bytes=params.sticker_preview_bytes;
+    const type=method==='sendPhoto'?'photo':method==='sendAnimation'?'animation':
+      method==='editMessageMedia'?params.media?.type:null;
+    const target=method==='editMessageMedia'?params.media?.media:params[type];
+    if(!['photo','animation'].includes(type)||target!=='attach://sticker_preview'||
+       !(bytes instanceof Uint8Array)||bytes.byteLength<1||bytes.byteLength>1_500_000)
+      throw Error('STICKER_PREVIEW_UPLOAD_INVALID');
+    const form=new FormData();
+    for(const [key,value] of Object.entries(params)){
+      if(key==='sticker_preview_bytes')continue;
+      form.set(key,typeof value==='object'?JSON.stringify(value):String(value));
+    }
+    form.set('sticker_preview',new Blob([bytes],{type:type==='photo'?'image/png':'image/gif'}),
+      type==='photo'?'preview.png':'preview.gif');
+    body=form;headers=undefined;
+  } else if((method==='sendPaidMedia'||method==='sendPhoto')&&params.sticker_cover_bytes!==undefined){
     const cover=params.sticker_cover_bytes;
     if(!(cover instanceof Uint8Array)||cover.byteLength<1||cover.byteLength>10_000_000||
        (method==='sendPaidMedia'
@@ -85,6 +101,15 @@ export function createTelegramBotApi({token, fetchImpl=globalThis.fetch, timeout
     // Positive owner DM is a reversible editor presentation failure.
     // Public sales/sticker caption edits retain their distinct safety contract.
     if(Number.isSafeInteger(params.chat_id)&&params.chat_id>0)
+      throw Error('message cannot be edited');
+    throw Error('Telegram API request failed');
+  }
+  if(response.status===400&&method==='editMessageMedia'&&params.sticker_preview_bytes!==undefined){
+    let reply;
+    try{reply=await response.json();}catch{throw Error('Telegram API request failed');}
+    const description=typeof reply?.description==='string'?reply.description.toLowerCase():'';
+    if(/^bad request: message is not modified$/.test(description))return {alreadyCurrent:true};
+    if(/^bad request: (message to edit not found|message to be edited not found|message can.t be edited|message cannot be edited|message_id_invalid)$/.test(description))
       throw Error('message cannot be edited');
     throw Error('Telegram API request failed');
   }

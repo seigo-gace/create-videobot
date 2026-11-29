@@ -9,8 +9,9 @@ const exec=promisify(execFile);
  * This photo is only Telegram's native Stars purchase surface; the sale is
  * for the immutable sticker/emoji product and delivery is handled separately.
  */
-export function createStickerPaidCover({fetchSource}={}){
+export function createStickerPaidCover({fetchSource,maxSide=512}={}){
  if(typeof fetchSource!=='function')throw Error('STICKER_COVER_FETCHER_MISSING');
+ if(![256,512].includes(maxSide))throw Error('STICKER_COVER_SIZE_INVALID');
  return async function paidCover(product){
   const items=typeof product?.items==='string'?JSON.parse(product.items):product?.items;
   const fileId=items?.[0]?.file_id;
@@ -24,7 +25,7 @@ export function createStickerPaidCover({fetchSource}={}){
    const output=join(dir,'sticker-cover.jpg');
    await exec('ffmpeg',['-hide_banner','-loglevel','error','-nostdin','-y',
      '-i',downloaded.path,'-frames:v','1','-vf',
-     'scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:white',
+     'scale='+maxSide+':'+maxSide+':force_original_aspect_ratio=decrease,pad='+maxSide+':'+maxSide+':(ow-iw)/2:(oh-ih)/2:white',
      '-q:v','3',output],{timeout:90000,maxBuffer:65536});
    const info=await stat(output);
    if(!info.isFile()||info.size<1||info.size>10_000_000)

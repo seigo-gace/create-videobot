@@ -40,6 +40,33 @@ export function createVideoBotScreenTransport(telegramApi) {
     // A definitive refusal falls back to the existing text screen.
     if(panel.albumMessageId!==undefined)positive(panel.albumMessageId,'ALBUM_MESSAGE');
     const id=previousMessageId==null?null:positive(previousMessageId,'MESSAGE');
+    if(panel.stickerSalePreview){
+      const {type,bytes}=panel.stickerSalePreview;
+      if(!['photo','animation'].includes(type)||!(bytes instanceof Uint8Array)||
+         bytes.byteLength<1||bytes.byteLength>1_500_000||panel.text.length>1024)
+        throw Error('INVALID_STICKER_SALE_PREVIEW');
+      const common={chat_id:chatId,reply_markup:panel.reply_markup,
+        sticker_preview_bytes:bytes};
+      if(panel.editStickerSalePreview===true&&id!==null){
+        try{
+          await telegramApi('editMessageMedia',{...common,message_id:id,
+            media:{type,media:'attach://sticker_preview',caption:panel.text}});
+          return {messageId:id,replaced:true};
+        }catch(error){
+          const result=editOutcome(error);
+          if(result==='already')return {messageId:id,replaced:true};
+          if(result!=='cannot_edit')throw Error('STICKER_PREVIEW_EDIT_RESULT_UNKNOWN');
+        }
+      }
+      const sent=await telegramApi(type==='photo'?'sendPhoto':'sendAnimation',{
+        ...common,[type]:'attach://sticker_preview',caption:panel.text,
+        protect_content:true,disable_notification:true});
+      if(!Number.isSafeInteger(sent?.message_id)||sent.message_id<=0)
+        throw Error('STICKER_PREVIEW_SEND_UNKNOWN');
+      if(id!==null&&id!==sent.message_id)
+        await telegramApi('deleteMessage',{chat_id:chatId,message_id:id}).catch(()=>{});
+      return {messageId:sent.message_id,replaced:false};
+    }
     if(panel.mediaPreview) {
       const media=panel.mediaPreview;
       if(!['photo','video'].includes(media.type) ||

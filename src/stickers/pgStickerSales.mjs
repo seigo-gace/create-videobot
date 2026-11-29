@@ -77,11 +77,23 @@ export function createPostgresStickerSales(pool){
    if(q.rowCount!==1)throw Error('STICKER_SALE_PRODUCT_OWNER_MISMATCH');
    return {paused:true};
   },
-  async reserveOrder({productId,buyerId}={}){
+  async listPublished({offset=0}={}){
+   if(!Number.isSafeInteger(offset)||offset<0||offset>10000)throw Error('STICKER_CATALOG_OFFSET_INVALID');
+   const q=await pool.query(
+     "SELECT product_id,title,price_stars,jsonb_array_length(items) AS count FROM videobot_sticker_products WHERE status='published' ORDER BY created_at DESC,product_id LIMIT 11 OFFSET $1",
+     [offset]);
+   return q.rows;
+  },
+  async getOrderForProduct({productId,buyerId}={}){
+   const q=await pool.query("SELECT order_id,invoice_state,price_stars,invoice_url FROM videobot_sticker_orders WHERE product_id=$1 AND buyer_user_id=$2",
+     [key(productId,'sp'),positive(buyerId,'BUYER')]);
+   return q.rows[0]??null;
+  },
+  async reserveOrder({productId,buyerId,deferTerms=false}={}){
    const product=key(productId,'sp'),buyer=positive(buyerId,'BUYER');
    const q=await pool.query(
-     "INSERT INTO videobot_sticker_orders (order_id,product_id,buyer_user_id,price_stars,terms_accepted_at,management_fee_bps,fee_policy_id,management_fee_tenths,creator_share_tenths) SELECT $1,p.product_id,$3,p.price_stars,NOW(),p.management_fee_bps,p.fee_policy_id,p.price_stars*3,p.price_stars*7 FROM videobot_sticker_products p WHERE p.product_id=$2 AND p.status='published' AND p.management_fee_bps=3000 AND p.fee_policy_id='sticker-admin-30-20261113' AND p.fee_terms_accepted_at IS NOT NULL ON CONFLICT(product_id,buyer_user_id) DO NOTHING RETURNING order_id,invoice_state,price_stars,invoice_url",
-     [id('so'),product,buyer]);
+     "INSERT INTO videobot_sticker_orders (order_id,product_id,buyer_user_id,price_stars,terms_accepted_at,management_fee_bps,fee_policy_id,management_fee_tenths,creator_share_tenths) SELECT $1,p.product_id,$3,p.price_stars,CASE WHEN $4::boolean THEN NULL ELSE NOW() END,p.management_fee_bps,p.fee_policy_id,p.price_stars*3,p.price_stars*7 FROM videobot_sticker_products p WHERE p.product_id=$2 AND p.status='published' AND p.management_fee_bps=3000 AND p.fee_policy_id='sticker-admin-30-20261113' AND p.fee_terms_accepted_at IS NOT NULL ON CONFLICT(product_id,buyer_user_id) DO NOTHING RETURNING order_id,invoice_state,price_stars,invoice_url",
+     [id('so'),product,buyer,deferTerms===true]);
    if(q.rowCount===1)return {...q.rows[0],newOrder:true};
    const existing=await pool.query(
      "SELECT o.order_id,o.invoice_state,o.price_stars,o.invoice_url FROM videobot_sticker_orders o WHERE o.product_id=$1 AND o.buyer_user_id=$2",
@@ -117,16 +129,19 @@ export function createPostgresStickerSales(pool){
   },
   async checkPreCheckout(query){
    const payload=query?.invoice_payload;
-   if(typeof payload!=='string'||!/^stk:so_[a-f0-9]{24}$/.test(payload))
+   if(typeof payload!=='string'||!/^stk:so_[a-f0-9]{24}$/.test(payload)||
+      typeof query?.id!=='string'||query.id.length<1||query.id.length>256||
+      query.currency!=='XTR'||!Number.isSafeInteger(query?.from?.id)||query.from.id<1||
+      !Number.isSafeInteger(query.total_amount)||query.total_amount<1)
      return false;
+   // One durable pre-checkout approval per order. A replay of the SAME
+   // query is idempotent; a different query cannot double-charge a buyer.
+   // Pre-created invoice links do not imply consent: only the official
+   // final payment attempt records terms_accepted_at.
    const q=await pool.query(
-     "SELECT o.buyer_user_id,o.price_stars,o.invoice_state,p.status,o.management_fee_bps,o.fee_policy_id,o.management_fee_tenths,o.creator_share_tenths FROM videobot_sticker_orders o JOIN videobot_sticker_products p ON p.product_id=o.product_id WHERE o.order_id=$1",
-     [payload.slice(4)]);
-   if(q.rowCount!==1)return false;
-   const row=q.rows[0];
-   return String(row.buyer_user_id)===String(query.from?.id)&&
-     query.currency==='XTR'&&Number(row.price_stars)===query.total_amount&&
-     row.status==='published'&&Number(row.management_fee_bps)===3000&&row.fee_policy_id===STICKER_MANAGEMENT_FEE_POLICY_ID&&Number(row.management_fee_tenths)===Number(row.price_stars)*3&&Number(row.creator_share_tenths)===Number(row.price_stars)*7&&['sending','sent','link_ready','unknown','paid'].includes(row.invoice_state);
+     "UPDATE videobot_sticker_orders o SET checkout_query_id=$2,terms_accepted_at=COALESCE(o.terms_accepted_at,NOW()) FROM videobot_sticker_products p WHERE p.product_id=o.product_id AND o.order_id=$1 AND o.buyer_user_id=$3 AND o.price_stars=$4 AND p.status='published' AND o.management_fee_bps=3000 AND o.fee_policy_id=$5 AND o.management_fee_tenths=o.price_stars*3 AND o.creator_share_tenths=o.price_stars*7 AND o.invoice_state IN ('sending','sent','link_ready','unknown') AND (o.terms_accepted_at IS NOT NULL OR o.invoice_state='link_ready') AND (o.checkout_query_id IS NULL OR o.checkout_query_id=$2) RETURNING o.order_id",
+     [payload.slice(4),query.id,query.from.id,query.total_amount,STICKER_MANAGEMENT_FEE_POLICY_ID]);
+   return q.rowCount===1;
   },
   async capturePayment({buyerId,successfulPayment,updateId}={}){
    const buyer=positive(buyerId,'BUYER'),payment=successfulPayment;
@@ -139,7 +154,7 @@ export function createPostgresStickerSales(pool){
    try{
      await client.query('BEGIN');
      const q=await client.query(
-       "SELECT o.order_id,o.buyer_user_id,o.price_stars,o.invoice_state,o.telegram_payment_charge_id,o.management_fee_bps,o.fee_policy_id,o.management_fee_tenths,o.creator_share_tenths,p.items FROM videobot_sticker_orders o JOIN videobot_sticker_products p ON p.product_id=o.product_id WHERE o.order_id=$1 FOR UPDATE OF o",
+       "SELECT o.order_id,o.buyer_user_id,o.price_stars,o.invoice_state,o.telegram_payment_charge_id,o.terms_accepted_at,o.management_fee_bps,o.fee_policy_id,o.management_fee_tenths,o.creator_share_tenths,p.items FROM videobot_sticker_orders o JOIN videobot_sticker_products p ON p.product_id=o.product_id WHERE o.order_id=$1 FOR UPDATE OF o",
        [orderId]);
      if(q.rowCount!==1)throw Error('STICKER_SALE_ORDER_MISSING');
      const row=q.rows[0],files=itemsOf(row);
@@ -151,7 +166,7 @@ export function createPostgresStickerSales(pool){
          throw Error('STICKER_SALE_PAYMENT_CONFLICT');
        await client.query('COMMIT');return {orderId,duplicate:true};
      }
-     if(!['sending','sent','link_ready','unknown'].includes(row.invoice_state))
+     if(!row.terms_accepted_at||!['sending','sent','link_ready','unknown'].includes(row.invoice_state))
        throw Error('STICKER_SALE_UNISSUED_INVOICE');
      const shares=splitStarsExact(Number(row.price_stars));
      if(Number(row.management_fee_bps)!==MANAGEMENT_FEE_BASIS_POINTS||row.fee_policy_id!==STICKER_MANAGEMENT_FEE_POLICY_ID||Number(row.management_fee_tenths)!==shares.managementFeeTenths||Number(row.creator_share_tenths)!==shares.creatorShareTenths)
@@ -169,7 +184,7 @@ export function createPostgresStickerSales(pool){
   },
   async getPaidOrder(orderId,buyerId){
    const q=await pool.query(
-     "SELECT o.order_id,o.buyer_user_id,o.invoice_state,p.title,p.items,p.version,p.product_id FROM videobot_sticker_orders o JOIN videobot_sticker_products p ON p.product_id=o.product_id WHERE o.order_id=$1 AND o.buyer_user_id=$2 AND o.invoice_state='paid'",
+     "SELECT o.order_id,o.buyer_user_id,o.invoice_state,p.title,p.items,p.version,p.product_id,p.pack_name,p.kind,o.price_stars FROM videobot_sticker_orders o JOIN videobot_sticker_products p ON p.product_id=o.product_id WHERE o.order_id=$1 AND o.buyer_user_id=$2 AND o.invoice_state='paid'",
      [key(orderId,'so'),positive(buyerId,'BUYER')]);
    return q.rows[0]??null;
   },

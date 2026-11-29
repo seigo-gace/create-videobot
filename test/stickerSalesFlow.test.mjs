@@ -195,13 +195,12 @@ test('Stars top-up links use the Telegram and Fragment official destinations wit
   assert.equal(f.invoiceCount,1);
 });
 
-test('catalog fallback displays actual Telegram pack before consent and XTR invoice',async()=>{
+test('catalog fallback never exposes native Telegram pack before consent and XTR invoice',async()=>{
  const f=fixture();
  await f.flow.handle(f.msg(81,'/start buy_'+productId));
  const panel=f.panels.at(-1);
  const buttons=panel.reply_markup.inline_keyboard.flat();
- const preview=buttons.find(x=>x.text.includes('パックの中身'));
- assert.equal(preview.url,'https://t.me/addstickers/demo_by_CreateVdobot');
+ assert.doesNotMatch(JSON.stringify(buttons),/addstickers|addemoji/);
  assert.equal(buttons.some(x=>x.callback_data?.startsWith('sale:accept|r')),true);
  assert.equal(f.invoiceCount,0);
  await f.flow.handle(f.cb(81,'sale:accept'));
@@ -430,4 +429,59 @@ test('zero-Stars payment simulation: paid entitlement redelivery never raises a 
  // charge; a real PostgreSQL test verifies the attempt rows separately.
  assert.equal(f.invoiceCount,1);
  assert.equal(f.calls.filter(x=>x.method==='sendInvoice').length,1);
+});
+
+test('native protected preview pages and purchase link, verified payment only grants registration',async()=>{
+ const product={product_id:productId,title:'Demo pack',price_stars:50,version:1,status:'published',
+   pack_name:'demo_by_CreateVdobot',kind:'regular',items:[{file_id:'file1',file_unique_id:'u1'},{file_id:'file2',file_unique_id:'u2'}]};
+ const panels=[],calls=[],previews=[];
+ let session={revision:1,screen:'home',screenMessageId:301},phase='none',paid=false,link=null;
+ const nativeApi=async(method,args)=>{
+   calls.push({method,args});
+   if(method==='createInvoiceLink')return 'https://t.me/$native_test';
+   if(method==='getStickerSet')return {name:product.pack_name,sticker_type:'regular',stickers:product.items};
+   return true;
+ };
+ const salesStore={
+   getPublished:async()=>product,
+   getOrderForProduct:async()=>phase==='none'?null:{order_id:orderId,invoice_state:phase,invoice_url:link},
+   reserveOrder:async args=>{assert.equal(args.deferTerms,true);if(phase==='none')phase='prepared';return {order_id:orderId,invoice_state:phase,invoice_url:link};},
+   startInvoice:async()=>{assert.equal(phase,'prepared');phase='sending';return {price_stars:50};},
+   invoiceLinkReady:async(_id,_buyer,url)=>{phase='link_ready';link=url;},
+   invoiceUnknown:async()=>{phase='unknown';},
+   listPublished:async()=>[product],
+   capturePayment:async()=>{const duplicate=paid;paid=true;phase='paid';return {orderId,duplicate};},
+   getPaidOrder:async(id,buyer)=>paid&&id===orderId&&buyer===81?{...product,order_id:orderId}:null
+ };
+ const flow=createStickerSalesFlow({api:nativeApi,salesStore,
+   sessionStore:{read:async()=>session,write:async(_user,rev,next)=>{assert.equal(rev,session.revision);session=next;},setScreen:async(_u,_r,id)=>{session.screenMessageId=id;}},
+   screenTransport:{show:async(_u,_id,panel)=>{panels.push(panel);return {messageId:301};}},
+   packInventory:{getOwnedPack:async()=>null},publishSnapshot:async()=>{},
+   previewMedia:async({index})=>{previews.push(index);return {type:index?'animation':'photo',bytes:new Uint8Array([1])};}
+ });
+ const cb=action=>({callback_query:{id:'q',from:{id:81},data:action+'|r'+session.revision,message:{chat:{id:81,type:'private'},message_id:301}}});
+ await flow.openOffer(81,productId);
+ assert.deepEqual(panels.at(-1).reply_markup.inline_keyboard.map(row=>row.map(b=>b.text)),[['⬅️','⭐ 購入','➡️'],['パック一覧へ戻る']]);
+ assert.equal(panels.at(-1).reply_markup.inline_keyboard[0][1].url,'https://t.me/$native_test');
+ assert.doesNotMatch(JSON.stringify(panels.at(-1).reply_markup),/addstickers|addemoji/);
+ assert.equal(panels.at(-1).stickerSalePreview.type,'photo');
+ await flow.handle(cb('sale:preview_next'));
+ assert.equal(panels.at(-1).editStickerSalePreview,true);
+ assert.equal(panels.at(-1).stickerSalePreview.type,'animation');
+ await flow.handle(cb('sale:preview_prev'));
+ assert.deepEqual(previews,[0,1,0]);
+ assert.equal(calls.filter(c=>c.method==='createInvoiceLink').length,1);
+ assert.equal(calls.filter(c=>c.method==='sendSticker'||c.method==='sendInvoice').length,0);
+ await flow.handle(cb('sale:catalog'));
+ assert.equal(session.screen,'sticker_sale_catalog');
+ await flow.handle(cb('sale:catalog_pick:0'));
+ assert.equal(calls.filter(c=>c.method==='createInvoiceLink').length,1);
+ const payment={invoice_payload:'stk:'+orderId,currency:'XTR',total_amount:50,telegram_payment_charge_id:'ci_test'};
+ await flow.payments({update_id:1,message:{chat:{id:81,type:'private'},from:{id:81},successful_payment:payment}});
+ assert.equal(session.screen,'sticker_sale_complete');
+ assert.equal(panels.at(-1).reply_markup.inline_keyboard[0][0].url,'https://t.me/addstickers/'+product.pack_name);
+ assert.equal(calls.filter(c=>c.method==='sendSticker').length,0);
+ await flow.openOffer(81,productId);
+ assert.equal(session.screen,'sticker_sale_complete');
+ assert.equal(calls.filter(c=>c.method==='createInvoiceLink').length,1);
 });

@@ -143,3 +143,29 @@ test('not-modified album caption is confirmed without resending or deleting the 
   if(previous===101)assert.equal(calls[1].args.message_id,101);
  }
 });
+
+test('buyer media preview is protected and arrows edit the same message, never send a sticker',async()=>{
+ const calls=[];
+ const transport=createVideoBotScreenTransport(async(method,args)=>{
+  calls.push({method,args});return method==='sendAnimation'?{message_id:123}:true;
+ });
+ const panel={text:'購入前',reply_markup:{inline_keyboard:[]},
+   stickerSalePreview:{type:'animation',bytes:new Uint8Array([71,73,70])}};
+ const initial=await transport.show(81,77,panel);
+ assert.equal(initial.messageId,123);
+ assert.equal(calls[0].method,'sendAnimation');assert.equal(calls[0].args.protect_content,true);
+ const edited=await transport.show(81,123,{...panel,editStickerSalePreview:true,
+   stickerSalePreview:{type:'photo',bytes:new Uint8Array([137,80,78,71])}});
+ assert.equal(edited.messageId,123);assert.equal(calls.at(-1).method,'editMessageMedia');
+ assert.equal(calls.at(-1).args.media.type,'photo');
+ assert.equal(calls.filter(c=>c.method==='sendAnimation'||c.method==='sendPhoto').length,1);
+ assert.equal(calls.some(c=>c.method==='sendSticker'),false);
+});
+test('unknown buyer preview edit does not duplicate messages',async()=>{
+ const calls=[];
+ const transport=createVideoBotScreenTransport(async method=>{calls.push(method);throw Error('timeout');});
+ await assert.rejects(()=>transport.show(81,123,{text:'preview',reply_markup:{inline_keyboard:[]},
+   stickerSalePreview:{type:'animation',bytes:new Uint8Array([71,73,70])},editStickerSalePreview:true}),
+ /STICKER_PREVIEW_EDIT_RESULT_UNKNOWN/);
+ assert.deepEqual(calls,['editMessageMedia']);
+});
