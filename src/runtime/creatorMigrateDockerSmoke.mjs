@@ -405,6 +405,32 @@ try {
     refundRows.rows[1].source!=='sticker_paid_photo')
    throw Error('STICKER_OFFICIAL_REFUND_RECEIPTS_NOT_DURABLE');
  process.stdout.write('DOCKER_NODE_POSTGRES_STARS_REFUNDS=PASS\\n');
+ // Separate new public product, preserving the original refund fixture totals.
+ const publicProduct='sp_'+'b'.repeat(24);
+ await sales.publish({sellerId:42,packName:name,set:snapshot,priceStars:50,productId:publicProduct,sellerFeeAccepted:true});
+ await topicStore.claim({productId:publicProduct,sellerId:42,topic,text:'Public preview'});
+ await topicStore.publicInvoice(publicProduct,'https://t.me/$ci_public');
+ await topicStore.recorded(publicProduct,42,445);
+ const pq={id:'ci_pub_1',invoice_payload:'stkpub:'+publicProduct,currency:'XTR',total_amount:50,from:{id:87654}};
+ if(!await sales.checkPreCheckout(pq)||!await sales.checkPreCheckout(pq)||
+    await sales.checkPreCheckout({...pq,id:'ci_pub_2'})||
+    await sales.checkPreCheckout({...pq,id:'ci_pub_wrong',total_amount:51,from:{id:87655}}))
+   throw Error('STICKER_PUBLIC_CHECKOUT_CAS_BROKEN');
+ const publicOrder=await sales.getOrderForProduct({productId:publicProduct,buyerId:87654});
+ if(await sales.checkPreCheckout({...pq,id:'ci_pub_legacy',invoice_payload:'stk:'+publicOrder.order_id}))
+   throw Error('STICKER_PUBLIC_LEGACY_DOUBLE_CHECKOUT');
+ const pp={invoice_payload:pq.invoice_payload,currency:'XTR',total_amount:50,telegram_payment_charge_id:'ci_pub_charge'};
+ const publicSaved=await sales.capturePayment({buyerId:87654,successfulPayment:pp,updateId:87654});
+ if(publicSaved.orderId!==publicOrder.order_id||publicSaved.duplicate||
+    !(await sales.capturePayment({buyerId:87654,successfulPayment:pp,updateId:87654})).duplicate||
+    await sales.checkPreCheckout({...pq,id:'ci_pub_after_paid'})||
+    await sales.getPaidOrder(publicOrder.order_id,87655))
+   throw Error('STICKER_PUBLIC_PAYMENT_RECEIPT');
+ if(!await sales.checkPreCheckout({...pq,id:'ci_pub_other',from:{id:87656}}))
+   throw Error('STICKER_PUBLIC_SECOND_BUYER');
+ await topicStore.deleted(publicProduct,42);
+ if(await sales.checkPreCheckout({...pq,id:'ci_pub_deleted',from:{id:87657}}))throw Error('STICKER_PUBLIC_DELETED_ALLOWED');
+ process.stdout.write('DOCKER_NODE_POSTGRES_STICKER_PUBLIC_PAYMENT=PASS\n');
  process.stdout.write('DOCKER_NODE_POSTGRES_STICKER_STARS=PASS\n');
 
  process.stdout.write('DOCKER_NODE_POSTGRES_STICKER_INVENTORY=PASS\n');

@@ -483,7 +483,9 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
    const m=update?.message,sp=m?.successful_payment;
    if(!sp||!/^(?:stk:so_|stkpub:sp_)[a-f0-9]{24}$/.test(String(sp.invoice_payload??'')))
      return {handled:false};
-   const {userId}=actor(update);
+   const isPublic=sp.invoice_payload.startsWith('stkpub:');
+   const userId=isPublic?m?.from?.id:actor(update).userId;
+   if(!Number.isSafeInteger(userId)||userId<=0)throw Error('STICKER_SALE_PAYMENT_ACTOR_INVALID');
    const saved=await salesStore.capturePayment({
      buyerId:userId,successfulPayment:sp,updateId:update.update_id});
    // A verified paid receipt MUST be acknowledged even if Telegram delivery
