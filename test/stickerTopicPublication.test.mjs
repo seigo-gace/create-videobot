@@ -143,8 +143,10 @@ test('Catalog mode shows actual sticker cover and purchase entry',async()=>{
  assert.ok(post);assert.match(post.params.caption,/Stars/);
  assert.equal(post.params.photo,'attach://sticker_cover');
  assert.deepEqual([...post.params.sticker_cover_bytes],[255,216,255]);
- assert.equal(post.params.reply_markup.inline_keyboard[0][0].url,'https://t.me/addstickers/demo_by_CreateVdobot');
- assert.match(post.params.reply_markup.inline_keyboard[1][0].url,/start=buy_sp_/);
+ assert.equal(post.params.protect_content,true);
+ assert.equal(post.params.reply_markup.inline_keyboard.length,1);
+ assert.match(post.params.reply_markup.inline_keyboard[0][0].url,/start=buy_sp_/);
+ assert.doesNotMatch(JSON.stringify(post.params.reply_markup),/addstickers|addemoji/);
  assert.equal(f.writes.some(x=>x.method==='sendPaidMedia'),false);
  assert.equal(f.writes.some(x=>x.method==='sendMessage'),false);
 });

@@ -34,14 +34,10 @@ function catalogText({product,description=''}={}){
 }
 function catalogKeyboard(product,username){
  validProduct(product);
- const pack=product.pack_name,kind=product.kind;
- if(typeof pack!=='string'||!/^[A-Za-z0-9_]{1,64}$/.test(pack)||
-    !['regular','custom_emoji'].includes(kind))
-   throw Error('STICKER_CATALOG_PREVIEW_PACK_INVALID');
- const setUrl='https://t.me/'+(kind==='custom_emoji'?'addemoji/':'addstickers/')+pack;
+ // Do not expose the native addstickers/addemoji URL before purchase.
+ // The buyer opens the same bot's protected preview instead.
  return {inline_keyboard:[
-   [{text:'🎨 パック全体を見る',url:setUrl}],
-   [{text:'⭐ Starsで購入',url:'https://t.me/'+username+'?start=buy_'+product.product_id}]
+   [{text:'🎨 パックの中身を見る',url:'https://t.me/'+username+'?start=buy_'+product.product_id}]
  ]};
 }
 function topicGuard(topic){
@@ -131,7 +127,7 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
        await telegramApi('sendPhoto',{
          chat_id:topic.chatId,message_thread_id:topic.threadId,
          photo:'attach://sticker_cover',sticker_cover_bytes:cover,
-         caption:text,
+         caption:text,protect_content:true,
          reply_markup:catalogKeyboard(product,bot.username)
        }):await telegramApi('sendPaidMedia',{
          chat_id:topic.chatId,message_thread_id:topic.threadId,
