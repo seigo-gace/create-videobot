@@ -262,6 +262,7 @@ try {
  if(!foreignSupport)throw new Error('STICKER_STARS_SUPPORT_FOREIGN_OWNER');
  // STK-03 gift: only a paid buyer can issue, each 192-bit secret is
  // single-recipient, the donor keeps the original paid entitlement.
+ const giftOrderBaseline=await pool.query('SELECT COUNT(*)::integer AS total FROM videobot_sticker_orders');
  const gifts=createPostgresStickerGifts(pool);
  const giftId='sg_'+'d'.repeat(24),secret='R'.repeat(32);
  const prepared=await gifts.prepare({giftId,donorOrderId:order.order_id,
@@ -309,7 +310,7 @@ try {
    throw Error('STICKER_GIFT_REDELIVERY_OWNER_BROKEN');
  const allGifts=await pool.query('SELECT COUNT(*)::integer AS total FROM videobot_sticker_gifts');
  const allOrders=await pool.query('SELECT COUNT(*)::integer AS total FROM videobot_sticker_orders');
- if(allGifts.rows[0].total!==1||allOrders.rows[0].total!==1)
+ if(allGifts.rows[0].total!==1||allOrders.rows[0].total!==giftOrderBaseline.rows[0].total)
    throw Error('STICKER_GIFT_CREATED_EXTRA_CHARGE_OR_ORDER');
  process.stdout.write('DOCKER_NODE_POSTGRES_STICKER_GIFTS=PASS\n');
  const topicStore=createPostgresStickerTopicPosts(pool);
