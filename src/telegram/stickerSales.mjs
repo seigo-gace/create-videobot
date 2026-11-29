@@ -110,8 +110,7 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
     case 'sticker_sale_offer': {
       if(nativePreview){
         text='🎨 '+d.title+'\nプレビュー：'+(d.index+1)+' / '+d.count+'\n販売価格：'+d.price+' ⭐';
-        keyboard=[[b('⬅️','sale:preview_prev'),{text:'⭐ 購入',url:d.invoiceUrl},b('➡️','sale:preview_next')],
-          [b('パック一覧へ戻る','sale:catalog')]];
+        keyboard=[[b('⬅️','sale:preview_prev'),{text:'⭐ 購入',url:d.invoiceUrl},b('➡️','sale:preview_next')]];
       }else{
         // Compatibility for pre-existing integrations, never disclose a set URL.
         text='📦 '+d.title+'（版'+d.version+'）\n価格：'+d.price+' Stars\n\n'+MONEY_TERMS;
@@ -130,13 +129,11 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
       text='✅ 購入が完了しました！\n\n🎨 '+d.title+'\n📦 収録数：'+d.count+'個\n⭐ お支払い：'+d.price+' Stars\n\n'+
         (d.registrationUrl?'下のボタンからステッカーパックを登録してご利用ください。':
         '登録用パックを確認できませんでした。購入記録は保存されています。購入済み素材は無料で再取得できます。');
-      keyboard=[...(d.registrationUrl?[[{text:'➕ ステッカーパックを登録',url:d.registrationUrl}]]:
-        [[b('🔄 登録状態を確認','sale:registration_retry')],[b('📦 購入済み素材を受け取る','sale:download_owned')]]),
-        [b('パック一覧へ戻る','sale:catalog')]];break;
+      keyboard=d.registrationUrl?[[{text:'➕ ステッカーパックを登録',url:d.registrationUrl}]]:
+        [[b('🔄 登録状態を確認','sale:registration_retry')],[b('📦 購入済み素材を受け取る','sale:download_owned')]];break;
     case 'sticker_sale_link_unavailable':
       text='⭐ 購入画面を確認できません。二重請求を防ぐため、既存の請求書を確認してください。';
-      keyboard=[[b('🔄 購入状態を確認','sale:offer')],[b('決済サポート','sale:support')],
-        [b('パック一覧へ戻る','sale:catalog')]];break;
+      keyboard=[[b('🔄 購入状態を確認','sale:offer')],[b('決済サポート','sale:support')]];break;
     case 'sticker_sale_agreed':
       text='購入内容：'+d.title+'\n価格：'+d.price+
         ' Stars\n購入条件を承諾しました。次にTelegram公式のStars請求へ進みます。';
