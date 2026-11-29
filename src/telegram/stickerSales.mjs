@@ -109,7 +109,7 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
         [b('↩ メニューへ','sale:cancel')]];break;
     case 'sticker_sale_offer': {
       if(nativePreview){
-        text='🎨 '+d.title+'\nプレビュー：'+(d.index+1)+' / '+d.count+'\n販売価格：'+d.price+' ⭐\n\n'+MONEY_TERMS;
+        text='🎨 '+d.title+'\nプレビュー：'+(d.index+1)+' / '+d.count+'\n販売価格：'+d.price+' ⭐';
         keyboard=[[b('⬅️','sale:preview_prev'),{text:'⭐ 購入',url:d.invoiceUrl},b('➡️','sale:preview_next')],
           [b('パック一覧へ戻る','sale:catalog')]];
       }else{
