@@ -461,7 +461,7 @@ test('native protected preview pages and purchase link, verified payment only gr
  });
  const cb=action=>({callback_query:{id:'q',from:{id:81},data:action+'|r'+session.revision,message:{chat:{id:81,type:'private'},message_id:301}}});
  await flow.openOffer(81,productId);
- assert.deepEqual(panels.at(-1).reply_markup.inline_keyboard.map(row=>row.map(b=>b.text)),[['⬅️','⭐ 購入','➡️'],['パック一覧へ戻る']]);
+ assert.deepEqual(panels.at(-1).reply_markup.inline_keyboard.map(row=>row.map(b=>b.text)),[['⬅️','⭐ 購入','➡️']]);
  assert.equal(panels.at(-1).reply_markup.inline_keyboard[0][1].url,'https://t.me/$native_test');
  assert.doesNotMatch(JSON.stringify(panels.at(-1).reply_markup),/addstickers|addemoji/);
  assert.equal(panels.at(-1).stickerSalePreview.type,'photo');
@@ -473,16 +473,14 @@ test('native protected preview pages and purchase link, verified payment only gr
  assert.deepEqual(previews,[0,1,0]);
  assert.equal(calls.filter(c=>c.method==='createInvoiceLink').length,1);
  assert.equal(calls.filter(c=>c.method==='sendSticker'||c.method==='sendInvoice').length,0);
- await flow.handle(cb('sale:catalog'));
- assert.equal(session.screen,'sticker_sale_catalog');
- await flow.handle(cb('sale:catalog_pick:0'));
+ await flow.openOffer(81,productId);
  assert.equal(calls.filter(c=>c.method==='createInvoiceLink').length,1);
  const payment={invoice_payload:'stk:'+orderId,currency:'XTR',total_amount:50,telegram_payment_charge_id:'ci_test'};
  await flow.payments({update_id:1,message:{chat:{id:81,type:'private'},from:{id:81},successful_payment:payment}});
  assert.equal(session.screen,'sticker_sale_complete');
  assert.equal(panels.at(-1).reply_markup.inline_keyboard[0][0].url,'https://t.me/addstickers/'+product.pack_name);
  assert.equal(panels.at(-1).text,'✅ 購入が完了しました！\n\n🎨 Demo pack\n📦 収録数：2個\n⭐ お支払い：50 Stars\n\n下のボタンからステッカーパックを登録してご利用ください。');
- assert.deepEqual(panels.at(-1).reply_markup.inline_keyboard.map(row=>row.map(b=>b.text)),[['➕ ステッカーパックを登録'],['パック一覧へ戻る']]);
+ assert.deepEqual(panels.at(-1).reply_markup.inline_keyboard.map(row=>row.map(b=>b.text)),[['➕ ステッカーパックを登録']]);
  assert.equal(calls.filter(c=>c.method==='sendSticker').length,0);
  await flow.openOffer(81,productId);
  assert.equal(session.screen,'sticker_sale_complete');
