@@ -33,16 +33,8 @@ const validProduct=p=>p?.status==='published'&&
   p.fee_policy_id===STICKER_MANAGEMENT_FEE_POLICY_ID&&
   p.fee_terms_accepted_at&&
   Array.isArray(unpack(p))&&unpack(p).length>0&&unpack(p).length<=200;
-function safeLink(url){
- return typeof url==='string'&&url.length<2048&&
-  /^https:\/\/t\.me\/\$[A-Za-z0-9_-]+$/.test(url);
-}
 function validateDependencies({pool,salesStore,telegramApi,botToken,preview}){
  if(typeof pool?.query!=='function'||typeof salesStore?.getPublished!=='function'||
-    typeof salesStore?.reserveOrder!=='function'||
-    typeof salesStore?.startInvoice!=='function'||
-    typeof salesStore?.invoiceLinkReady!=='function'||
-    typeof salesStore?.invoiceUnknown!=='function'||
     typeof telegramApi!=='function'||typeof preview!=='function'||
     typeof botToken!=='string')
   throw Error('STICKER_SHOP_DEPENDENCIES_NOT_VERIFIED');
@@ -50,6 +42,16 @@ function validateDependencies({pool,salesStore,telegramApi,botToken,preview}){
 export function createStickerShopHandler({pool,salesStore,telegramApi,botToken,preview,
  ownerGallery=null,now=()=>Date.now()}={}){
  validateDependencies({pool,salesStore,telegramApi,botToken,preview});
+ // Legacy buyer MiniApp URLs must enter the same authenticated Bot DM flow.
+ // Product and ownership admission are performed by the native DM handler.
+ async function nativeBuyerUrl(id){
+  if(!productId(id))throw Error('STICKER_SHOP_PRODUCT_INVALID');
+  const me=await telegramApi('getMe',{});
+  if(me?.is_bot!==true||typeof me.username!=='string'||
+     !/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(me.username))
+    throw Error('STICKER_SHOP_BOT_NOT_VERIFIED');
+  return 'https://t.me/'+me.username+'?start=buy_'+id;
+ }
  async function purchased(buyerId,id){
   const p=await pool.query("SELECT 1 FROM videobot_sticker_orders WHERE buyer_user_id=$1 AND product_id=$2 AND invoice_state='paid' LIMIT 1",
    [buyerId,id]);
@@ -73,7 +75,7 @@ export function createStickerShopHandler({pool,salesStore,telegramApi,botToken,p
  const sendStatic=async(path,res)=>{
   const entry=staticPaths[path];if(!entry)return false;
   const content=await readFile(new URL('../../web/sticker-shop/'+entry.name,import.meta.url));
-  res.writeHead(200,{'content-type':entry.type,'cache-control':'public,max-age=300',
+  res.writeHead(200,{'content-type':entry.type,'cache-control':'no-store',
     'x-content-type-options':'nosniff','referrer-policy':'no-referrer',
     'content-security-policy':"default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors https://web.telegram.org https://*.telegram.org"});
   res.end(content);return true;
@@ -110,6 +112,11 @@ export function createStickerShopHandler({pool,salesStore,telegramApi,botToken,p
     return respond(res,404,{error:'not_found'});
    const body=await readBody(req);
    const {buyerId}=verifyStickerShopInitData(body.initData,botToken,{now:now()});
+   // No legacy MiniApp request may prepare or create a second invoice.
+   if(url.pathname==='/api/invoice')
+    return respond(res,409,{error:'native_dm_required',botUrl:await nativeBuyerUrl(body.productId)});
+   if(url.pathname==='/api/catalog'&&body.nativeEntry===true)
+    return respond(res,200,{botUrl:await nativeBuyerUrl(body.productId)});
    const p=await productFor(body.productId);
    if(url.pathname==='/api/catalog'){
     const items=unpack(p);
@@ -124,35 +131,7 @@ export function createStickerShopHandler({pool,salesStore,telegramApi,botToken,p
    }
    if(url.pathname==='/api/status')
     return respond(res,200,{purchased:await purchased(buyerId,p.product_id)});
-   // The consent checkbox is user-operated and verified again by this API.
-   if(body.acceptTerms!==true)
-    return respond(res,400,{error:'terms_required'});
-   if(await purchased(buyerId,p.product_id))
-    return respond(res,200,{purchased:true});
-   const order=await salesStore.reserveOrder({productId:p.product_id,buyerId});
-   if(order.invoice_state==='paid')
-    return respond(res,200,{purchased:true});
-   if(order.invoice_state==='link_ready'&&safeLink(order.invoice_url))
-    return respond(res,200,{invoiceUrl:order.invoice_url,purchased:false});
-   if(order.invoice_state!=='prepared')
-    return respond(res,409,{error:'invoice_already_issued_or_unconfirmed'});
-   const claimed=await salesStore.startInvoice(order.order_id,buyerId);
-   if(!claimed)return respond(res,409,{error:'invoice_in_progress'});
-   let urlValue;
-   try{
-    urlValue=await telegramApi('createInvoiceLink',{
-     title:String(p.title).slice(0,32),
-     description:'ステッカーパック固定版の素材一式（版 '+Number(p.version)+'）。購入後CreateVdobotのDMへ納品。',
-     payload:'stk:'+order.order_id,currency:'XTR',
-     prices:[{label:String(p.title).slice(0,32),amount:Number(p.price_stars)}]
-    });
-    if(!safeLink(urlValue))throw Error('STICKER_SHOP_INVOICE_URL_INVALID');
-    await salesStore.invoiceLinkReady(order.order_id,buyerId,urlValue);
-   }catch{
-    await salesStore.invoiceUnknown(order.order_id);
-    throw Error('STICKER_SHOP_INVOICE_UNKNOWN');
-   }
-   return respond(res,200,{invoiceUrl:urlValue,purchased:false});
+   return respond(res,404,{error:'not_found'});
   }catch(error){
    // Preserve the ambiguity of a possibly-created invoice and avoid leaking
    // Bot tokens, Telegram URLs, user names or database error details.
