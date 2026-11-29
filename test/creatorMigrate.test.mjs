@@ -20,7 +20,7 @@ test('all current VideoBot migrations run in one locked transaction with no GATE
  }});
  assert.deepEqual(result,{applied:true,migrations:CREATOR_SCHEMA_MIGRATION_COUNT});
  assert.doesNotThrow(()=>assertCreatorSchemaApplied(result));
- assert.equal(loaded.length,24);
+ assert.equal(loaded.length,25);
  assert.match(loaded[0],/^001_video_post_receipts/);
  assert.match(loaded.at(-1),/^024_sticker_checkout_consent/);
  assert.equal(db.calls[0],'BEGIN');

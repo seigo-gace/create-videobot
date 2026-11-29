@@ -22,7 +22,7 @@ function validRefundCandidate(tx) {
 // Unknown official charges are NOT attributed to another seller.
 const ORIGINALS_SQL=`
  SELECT 'sticker_pack'::text AS source,o.order_id,NULL::bigint AS sale_id,
-        o.buyer_user_id,o.price_stars AS stars,p.product_id,
+        o.buyer_user_id,o.price_stars AS stars,p.product_id,o.checkout_payload,
         (o.invoice_state='paid' AND o.paid_at IS NOT NULL
          AND o.management_fee_bps=${MANAGEMENT_FEE_BASIS_POINTS}
          AND o.fee_policy_id='${STICKER_MANAGEMENT_FEE_POLICY_ID}'
@@ -36,7 +36,7 @@ const ORIGINALS_SQL=`
  WHERE o.telegram_payment_charge_id=$1
  UNION ALL
  SELECT 'sticker_paid_photo'::text AS source,NULL::text AS order_id,s.sale_id,
-        s.buyer_user_id,s.stars,p.product_id,
+        s.buyer_user_id,s.stars,p.product_id,NULL::text AS checkout_payload,
         (s.management_fee_bps=${MANAGEMENT_FEE_BASIS_POINTS}
          AND s.fee_policy_id='${STICKER_MANAGEMENT_FEE_POLICY_ID}'
          AND s.management_fee_tenths=s.stars*3
@@ -112,7 +112,7 @@ export function createPostgresCreatorRefundReconciler({pool,telegramApi,videoLed
      String(sale.buyer_user_id)!==String(tx.receiver.user.id)||
      tx.receiver.transaction_type!==(invoice?'invoice_payment':'paid_media_payment')||
      (invoice && tx.receiver.invoice_payload!==undefined &&
-       tx.receiver.invoice_payload!=='stk:'+sale.order_id)||
+       tx.receiver.invoice_payload!==(sale.checkout_payload??'stk:'+sale.order_id))||
      (!invoice && tx.receiver.paid_media_payload!==undefined &&
        tx.receiver.paid_media_payload!=='stkmedia_'+sale.product_id))
     throw Error('STARS_REFUND_STICKER_EVIDENCE_CONFLICT');

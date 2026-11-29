@@ -28,10 +28,25 @@ export function createPostgresStickerTopicPosts(pool){
   },
   async getOwned(productId,sellerId){
     const q=await pool.query(
-      "SELECT product_id,seller_user_id,chat_id,message_thread_id,group_title,topic_title,display_text,status,telegram_message_id"+
+      "SELECT product_id,seller_user_id,chat_id,message_thread_id,group_title,topic_title,display_text,status,telegram_message_id,public_invoice_url"+
       " FROM videobot_sticker_topic_posts WHERE product_id=$1 AND seller_user_id=$2",
       [product(productId),owner(sellerId)]);
     return q.rows?.[0]??null;
+  },
+  async getPublic(productId){
+   const q=await pool.query("SELECT product_id,seller_user_id,chat_id,message_thread_id,display_text,status,telegram_message_id,public_invoice_url FROM videobot_sticker_topic_posts WHERE product_id=$1",[product(productId)]);
+   return q.rows[0]??null;
+  },
+  async publicInvoice(productId,url){
+   if(!/^https:\/\/t\.me\/\$[A-Za-z0-9_-]+$/.test(url))throw Error('STICKER_PUBLIC_INVOICE_INVALID');
+   const q=await pool.query("UPDATE videobot_sticker_topic_posts SET public_invoice_url=COALESCE(public_invoice_url,$2) WHERE product_id=$1 AND status IN ('sending','sent') RETURNING public_invoice_url",[product(productId),url]);
+   if(q.rowCount!==1)throw Error('STICKER_PUBLIC_INVOICE_RECEIPT_MISSING');
+   return q.rows[0].public_invoice_url;
+  },
+  async listPublishedPosts({chatId,threadId}){
+   if(!Number.isSafeInteger(chatId)||chatId>=0||!Number.isSafeInteger(threadId)||threadId<=0)throw Error('STICKER_TOPIC_DESTINATION_INVALID');
+   const q=await pool.query("SELECT t.product_id,t.seller_user_id,t.chat_id,t.message_thread_id,t.display_text,t.status,t.telegram_message_id,t.public_invoice_url FROM videobot_sticker_topic_posts t JOIN videobot_sticker_products p ON p.product_id=t.product_id WHERE t.chat_id=$1 AND t.message_thread_id=$2 AND t.status='sent' AND p.status='published' ORDER BY t.telegram_message_id",[chatId,threadId]);
+   return q.rows;
   },
   async recorded(productId,sellerId,messageId){
     const q=await pool.query(

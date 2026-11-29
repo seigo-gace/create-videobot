@@ -127,7 +127,23 @@ export function createPostgresStickerSales(pool){
      "UPDATE videobot_sticker_orders SET invoice_state='unknown' WHERE order_id=$1 AND invoice_state='sending'",
      [key(orderId,'so')]);
   },
+  async checkPublicPreCheckout(query){
+   const payload=query?.invoice_payload;
+   if(typeof payload!=='string'||!/^stkpub:sp_[a-f0-9]{24}$/.test(payload)||
+      typeof query.id!=='string'||query.id.length<1||query.id.length>256||
+      query.currency!=='XTR'||!Number.isSafeInteger(query?.from?.id)||query.from.id<1||
+      !Number.isSafeInteger(query.total_amount)||query.total_amount<1)return false;
+   // One actual buyer/order; no competing legacy approval or repeated charge.
+   const q=await pool.query(
+     "INSERT INTO videobot_sticker_orders AS o (order_id,product_id,buyer_user_id,price_stars,terms_accepted_at,invoice_state,invoice_url,management_fee_bps,fee_policy_id,management_fee_tenths,creator_share_tenths,checkout_query_id,checkout_payload) "+
+     "SELECT $1,p.product_id,$3,p.price_stars,NOW(),'link_ready',t.public_invoice_url,p.management_fee_bps,p.fee_policy_id,p.price_stars*3,p.price_stars*7,$5,$6 FROM videobot_sticker_products p JOIN videobot_sticker_topic_posts t ON t.product_id=p.product_id AND t.seller_user_id=p.seller_user_id WHERE p.product_id=$2 AND p.price_stars=$4 AND p.status='published' AND t.status='sent' AND t.public_invoice_url IS NOT NULL AND p.management_fee_bps=3000 AND p.fee_policy_id=$7 AND p.fee_terms_accepted_at IS NOT NULL "+
+     "ON CONFLICT(product_id,buyer_user_id) DO UPDATE SET invoice_state='link_ready',invoice_url=EXCLUDED.invoice_url,terms_accepted_at=COALESCE(o.terms_accepted_at,NOW()),checkout_query_id=EXCLUDED.checkout_query_id,checkout_payload=EXCLUDED.checkout_payload "+
+     "WHERE o.price_stars=EXCLUDED.price_stars AND o.management_fee_bps=3000 AND o.fee_policy_id=EXCLUDED.fee_policy_id AND o.management_fee_tenths=o.price_stars*3 AND o.creator_share_tenths=o.price_stars*7 AND o.invoice_state IN ('prepared','link_ready') AND (o.checkout_query_id IS NULL OR (o.checkout_query_id=EXCLUDED.checkout_query_id AND o.checkout_payload=EXCLUDED.checkout_payload)) RETURNING order_id",
+     [id('so'),payload.slice(7),query.from.id,query.total_amount,query.id,payload,STICKER_MANAGEMENT_FEE_POLICY_ID]);
+   return q.rowCount===1;
+  },
   async checkPreCheckout(query){
+   if(typeof query?.invoice_payload==='string'&&query.invoice_payload.startsWith('stkpub:'))return this.checkPublicPreCheckout(query);
    const payload=query?.invoice_payload;
    if(typeof payload!=='string'||!/^stk:so_[a-f0-9]{24}$/.test(payload)||
       typeof query?.id!=='string'||query.id.length<1||query.id.length>256||
@@ -139,25 +155,29 @@ export function createPostgresStickerSales(pool){
    // Pre-created invoice links do not imply consent: only the official
    // final payment attempt records terms_accepted_at.
    const q=await pool.query(
-     "UPDATE videobot_sticker_orders o SET checkout_query_id=$2,terms_accepted_at=COALESCE(o.terms_accepted_at,NOW()) FROM videobot_sticker_products p WHERE p.product_id=o.product_id AND o.order_id=$1 AND o.buyer_user_id=$3 AND o.price_stars=$4 AND p.status='published' AND o.management_fee_bps=3000 AND o.fee_policy_id=$5 AND o.management_fee_tenths=o.price_stars*3 AND o.creator_share_tenths=o.price_stars*7 AND o.invoice_state IN ('sending','sent','link_ready','unknown') AND (o.terms_accepted_at IS NOT NULL OR o.invoice_state='link_ready') AND (o.checkout_query_id IS NULL OR o.checkout_query_id=$2) RETURNING o.order_id",
+     "UPDATE videobot_sticker_orders o SET checkout_query_id=$2,terms_accepted_at=COALESCE(o.terms_accepted_at,NOW()) FROM videobot_sticker_products p WHERE p.product_id=o.product_id AND o.order_id=$1 AND o.buyer_user_id=$3 AND o.price_stars=$4 AND p.status='published' AND o.management_fee_bps=3000 AND o.fee_policy_id=$5 AND o.management_fee_tenths=o.price_stars*3 AND o.creator_share_tenths=o.price_stars*7 AND o.invoice_state IN ('sending','sent','link_ready','unknown') AND (o.terms_accepted_at IS NOT NULL OR o.invoice_state='link_ready') AND o.checkout_payload IS NULL AND (o.checkout_query_id IS NULL OR o.checkout_query_id=$2) RETURNING o.order_id",
      [payload.slice(4),query.id,query.from.id,query.total_amount,STICKER_MANAGEMENT_FEE_POLICY_ID]);
    return q.rowCount===1;
   },
   async capturePayment({buyerId,successfulPayment,updateId}={}){
    const buyer=positive(buyerId,'BUYER'),payment=successfulPayment;
    const payload=payment?.invoice_payload;
-   if(typeof payload!=='string'||!/^stk:so_[a-f0-9]{24}$/.test(payload)||
+   if(typeof payload!=='string'||!/^(?:stk:so_|stkpub:sp_)[a-f0-9]{24}$/.test(payload)||
       payment.currency!=='XTR'||typeof payment.telegram_payment_charge_id!=='string'||
       !payment.telegram_payment_charge_id||!Number.isSafeInteger(updateId)||updateId<0)
      throw Error('STICKER_SALE_PAYMENT_INVALID');
-   const orderId=payload.slice(4),client=await pool.connect();
+   const isPublic=payload.startsWith('stkpub:');
+   let orderId=isPublic?null:payload.slice(4);
+   const client=await pool.connect();
    try{
      await client.query('BEGIN');
      const q=await client.query(
-       "SELECT o.order_id,o.buyer_user_id,o.price_stars,o.invoice_state,o.telegram_payment_charge_id,o.terms_accepted_at,o.management_fee_bps,o.fee_policy_id,o.management_fee_tenths,o.creator_share_tenths,p.items FROM videobot_sticker_orders o JOIN videobot_sticker_products p ON p.product_id=o.product_id WHERE o.order_id=$1 FOR UPDATE OF o",
-       [orderId]);
+       "SELECT o.order_id,o.buyer_user_id,o.price_stars,o.invoice_state,o.telegram_payment_charge_id,o.terms_accepted_at,o.management_fee_bps,o.fee_policy_id,o.management_fee_tenths,o.creator_share_tenths,o.checkout_payload,o.checkout_query_id,p.items FROM videobot_sticker_orders o JOIN videobot_sticker_products p ON p.product_id=o.product_id WHERE "+(isPublic?"o.product_id=$1 AND o.buyer_user_id=$2":"o.order_id=$1")+" FOR UPDATE OF o",
+       isPublic?[payload.slice(7),buyer]:[orderId]);
      if(q.rowCount!==1)throw Error('STICKER_SALE_ORDER_MISSING');
      const row=q.rows[0],files=itemsOf(row);
+     orderId=row.order_id;
+     if(isPublic?(row.checkout_payload!==payload||!row.checkout_query_id):row.checkout_payload!=null)throw Error('STICKER_SALE_PAYMENT_PAYLOAD_MISMATCH');
      if(String(row.buyer_user_id)!==String(buyer)||
         Number(row.price_stars)!==payment.total_amount)
        throw Error('STICKER_SALE_PAYMENT_MISMATCH');

@@ -481,7 +481,7 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
      return {handled:true,preCheckoutApproved:ok};
    }
    const m=update?.message,sp=m?.successful_payment;
-   if(!sp||!/^stk:so_[a-f0-9]{24}$/.test(String(sp.invoice_payload??'')))
+   if(!sp||!/^(?:stk:so_|stkpub:sp_)[a-f0-9]{24}$/.test(String(sp.invoice_payload??'')))
      return {handled:false};
    const {userId}=actor(update);
    const saved=await salesStore.capturePayment({

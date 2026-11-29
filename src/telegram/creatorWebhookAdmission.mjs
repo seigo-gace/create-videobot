@@ -22,7 +22,7 @@ export function createCreatorWebhookAdmission({expectedSecret,handleCreatorUpdat
     if(updateStore) {
       const digest=createHash('sha256').update(body).digest('hex');
       const recoverStickerPayment=
-        /^stk:so_[a-f0-9]{24}$/.test(String(
+        /^(?:stk:so_|stkpub:sp_)[a-f0-9]{24}$/.test(String(
           update?.message?.successful_payment?.invoice_payload??''));
       const recoverStickerPhotoPurchase=
         /^stkmedia_sp_[a-f0-9]{24}$/.test(String(
