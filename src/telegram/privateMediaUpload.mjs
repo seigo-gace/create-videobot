@@ -63,7 +63,7 @@ export function createTelegramPrivateMediaUploader({
  */
 export function createCreatorDmPreviewUploader({
  token,fetchImpl=globalThis.fetch,telegramApi,maxBytes=20_000_000,
- baseUrl='https://api.telegram.org',localMediaRoot=null
+ baseUrl='https://api.telegram.org',localMediaRoot=null,retireTemporary=null
 }={}){
  if(typeof token!=='string'||!/^\d+:[A-Za-z0-9_-]{30,}$/.test(token)||
     typeof fetchImpl!=='function'||typeof telegramApi!=='function')
@@ -98,7 +98,8 @@ export function createCreatorDmPreviewUploader({
        if(typeof fileId!=='string'||!fileId.trim()||
           !Number.isSafeInteger(result?.message_id)||result.message_id<=0)
          throw Error('creator local media handoff result unknown');
-       await telegramApi('deleteMessage',{chat_id:ownerId,message_id:result.message_id}).catch(()=>{});
+       if(retireTemporary)await retireTemporary(ownerId,result.message_id);
+       else await telegramApi('deleteMessage',{chat_id:ownerId,message_id:result.message_id}).catch(()=>{});
        return {fileId};
      }
    }
@@ -156,7 +157,8 @@ export function createCreatorDmPreviewUploader({
       !Number.isSafeInteger(receipt?.message_id)||receipt.message_id<1)
       throw new Error('creator preview upload result unknown');
    // Deletion is best-effort; do not send a duplicate upload if it fails.
-   await telegramApi('deleteMessage',{chat_id:ownerId,message_id:receipt.message_id}).catch(()=>{});
+   if(retireTemporary)await retireTemporary(ownerId,receipt.message_id);
+   else await telegramApi('deleteMessage',{chat_id:ownerId,message_id:receipt.message_id}).catch(()=>{});
    return {fileId};
  };
 }

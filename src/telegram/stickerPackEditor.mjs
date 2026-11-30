@@ -136,10 +136,11 @@ export function stickerPackPanel(state,revision,{termsUrl=''}={}){
  return {text:lines.join('\n'),...(entities.length?{entities}:{}),...(p.view==='terms'&&isLink(termsUrl)?{termsUrl}:{}),reply_markup:{inline_keyboard:keys},...(item?{item}: {})};
 }
 
-export function createStickerPackEditor({api,sessionStore,screenTransport,catalog,prepare,preview,apply,termsUrl=''}={}){
+export function createStickerPackEditor({api,sessionStore,screenTransport,catalog,prepare,preview,apply,dmCleanup,termsUrl=''}={}){
  if(![api,prepare,preview,apply,catalog?.list,catalog?.open].every(x=>typeof x==='function'))throw Error('PACK_EDITOR_PORTS_MISSING');
  async function retire(id,messageId){
   if(!safeId(messageId))return false;
+  if(dmCleanup)return dmCleanup.retire(id,messageId,'screen');
   try{if(await api('deleteMessage',{chat_id:id,message_id:messageId})===true)return true;}catch{}
   // Telegram cannot delete messages older than its deletion window. Retire
   // only known bot-owned navigation screens, not receipts or buyer media.
@@ -172,7 +173,7 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
    if(typeof sessionStore.setPackScreen==='function')await sessionStore.setPackScreen(id,next.revision,result.messageId,previous);
    else await sessionStore.setScreen(id,next.revision,result.messageId);
   }
-  if(previous&&previous!==result.messageId){
+  if(!dmCleanup&&previous&&previous!==result.messageId){
    if(await retire(id,previous)&&typeof sessionStore.recordRetiredPackScreens==='function')
     await sessionStore.recordRetiredPackScreens(id,result.messageId,[...new Set([...(old?.packEditor?.retiredScreenIds??[]),previous])].slice(-100)).catch(()=>{});
   }
@@ -312,7 +313,7 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
   const change=async patch=>{
    // Input message deletion is best-effort, not a reason to repeat conversion.
    const result=await write(id,old,{error:'',...patch});
-   if(!patch.error)try{await api('deleteMessage',{chat_id:id,message_id:m.message_id});}catch{/* preserve input if deletion is unavailable */}
+   if(!patch.error)try{if(dmCleanup)await dmCleanup.retire(id,m.message_id);else await api('deleteMessage',{chat_id:id,message_id:m.message_id});}catch{/* preserve input if deletion is unavailable */}
    return result;
   };
   const val=m.text?.trim();

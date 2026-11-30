@@ -30,7 +30,7 @@ function actor(update){
    throw Error('STICKER_SALE_OWNER_REQUIRED');
  return {userId:from.id,messageId:m.message_id};
 }
-export function createStickerSalesFlow({api,sessionStore,screenTransport,salesStore,packInventory,publishSnapshot,topicPublisher,giftStore,paidPhotoStore,stickerShopBaseUrl=null,previewMedia=null}={}){
+export function createStickerSalesFlow({api,sessionStore,screenTransport,salesStore,packInventory,publishSnapshot,topicPublisher,giftStore,paidPhotoStore,stickerShopBaseUrl=null,previewMedia=null,dmCleanup}={}){
  if(typeof api!=='function'||typeof sessionStore?.read!=='function'||
     typeof sessionStore?.write!=='function'||typeof sessionStore?.setScreen!=='function'||
     typeof screenTransport?.show!=='function'||typeof salesStore?.reserveOrder!=='function'||
@@ -543,7 +543,7 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
              orderId:old.stickerSale?.orderId??null,details});
            return show(userId,old,{screen:'sticker_sale_support_done',
              stickerSale:{...old.stickerSale,supportError:false}});
-         }finally{await api('deleteMessage',{chat_id:userId,message_id:m.message_id}).catch(()=>{});}
+         }finally{if(dmCleanup)await dmCleanup.retire(userId,m.message_id);else await api('deleteMessage',{chat_id:userId,message_id:m.message_id}).catch(()=>{});}
        }
        if(old?.screen==='sticker_sale_post_edit'&&old?.stickerSale?.mode==='seller'){
          const {userId}=actor(update);
@@ -560,7 +560,7 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
            }catch{
              return show(userId,old,{screen:'sticker_sale_post_unknown'});
            }
-         }finally{await api('deleteMessage',{chat_id:userId,message_id:m.message_id}).catch(()=>{});}
+         }finally{if(dmCleanup)await dmCleanup.retire(userId,m.message_id);else await api('deleteMessage',{chat_id:userId,message_id:m.message_id}).catch(()=>{});}
        }
        if(['sticker_sale_price','sticker_sale_custom_price'].includes(old?.screen)&&old?.stickerSale?.mode==='seller'){
          const {userId}=actor(update);
@@ -571,7 +571,7 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
            catch { return show(userId,old,{screen:'sticker_sale_custom_price'}); }
            return show(userId,old,{screen:'sticker_sale_confirm',
              stickerSale:{...old.stickerSale,price:stars,priceMode:'custom',feeAccepted:false}});
-         }finally{await api('deleteMessage',{chat_id:userId,message_id:m.message_id}).catch(()=>{});}
+         }finally{if(dmCleanup)await dmCleanup.retire(userId,m.message_id);else await api('deleteMessage',{chat_id:userId,message_id:m.message_id}).catch(()=>{});}
        }
      }
      return {handled:false};

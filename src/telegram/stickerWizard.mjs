@@ -226,7 +226,7 @@ function mediaFileId(message){
  * session and shared screen transport; preserves video draft and sales state.
  * Conversion/Telegram API mutations are passed as a bounded port.
  */
-export function createStickerWizard({api,sessionStore,screenTransport,publishSticker,reconcileSticker,releasePendingSticker,packInventory,editPack,beginStickerSale}={}){
+export function createStickerWizard({api,sessionStore,screenTransport,publishSticker,reconcileSticker,releasePendingSticker,packInventory,editPack,beginStickerSale,dmCleanup}={}){
   if(typeof api!=='function'||typeof sessionStore?.read!=='function'||
     typeof sessionStore?.write!=='function'||typeof sessionStore?.setScreen!=='function'||
     typeof screenTransport?.show!=='function'||typeof publishSticker!=='function'||
@@ -251,7 +251,7 @@ export function createStickerWizard({api,sessionStore,screenTransport,publishSti
     return {handled:true,revision,messageId:result.messageId};
   }
   async function deleteInputOrWarn(id,messageId){
-    try{await api('deleteMessage',{chat_id:id,message_id:messageId});}
+    try{if(dmCleanup)await dmCleanup.retire(id,messageId);else await api('deleteMessage',{chat_id:id,message_id:messageId});}
     catch{
       // TGtumbler common DM contract: do not claim that an undeleted input
       // has disappeared. Preserve previous guidance and the selected draft.

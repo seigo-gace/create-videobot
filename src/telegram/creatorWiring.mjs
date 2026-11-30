@@ -335,7 +335,7 @@ export function createVideoBotSourceModule({
     return {verified:true,synced,packName};
   };
   const stickerSales=createStickerSalesFlow({
-    api:telegramApi,sessionStore,screenTransport:screen,
+    dmCleanup,api:telegramApi,sessionStore,screenTransport:screen,
     salesStore:stickerSalesStore,giftStore:stickerGifts,packInventory:stickerInventory,
     topicPublisher:stickerTopicPublisher,paidPhotoStore:stickerPaidPhoto,
     stickerShopBaseUrl,previewMedia:stickerPreview,
@@ -351,14 +351,14 @@ export function createVideoBotSourceModule({
     }
   });
   const stickerWizard=createStickerWizard({
-    api:telegramApi,sessionStore,screenTransport:screen,
+    dmCleanup,api:telegramApi,sessionStore,screenTransport:screen,
     publishSticker:stickerPublisher,reconcileSticker:stickerReconcile,
     releasePendingSticker,packInventory:stickerInventory,editPack:stickerPackEditor,
     beginStickerSale:stickerSales.beginSell,stickerShopBaseUrl
   });
   const packCatalog=createStickerPackCatalog({pool,inventory:stickerInventory,api:telegramApi});
   const packApply=createStickerPackAggregate({pool,api:telegramApi,inventory:stickerInventory,salesStore:stickerSalesStore,topicPublisher:stickerTopicPublisher,publishSticker:stickerPublisher,reconcileSticker:stickerReconcile,releasePendingSticker,editPack:stickerPackEditor,gateOwner});
-  const aggregateEditor=createStickerPackEditor({api:telegramApi,sessionStore,screenTransport:screen,catalog:packCatalog,apply:packApply,termsUrl,
+  const aggregateEditor=createStickerPackEditor({dmCleanup,api:telegramApi,sessionStore,screenTransport:screen,catalog:packCatalog,apply:packApply,termsUrl,
     prepare:async({owner,kind,sourceFileId})=>{
       const scratch=await mkdtemp(join(tmpdir(),'cv-pack-draft-'));
       let fetched,converted;

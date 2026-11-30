@@ -46,7 +46,7 @@ function statusPanel(draft,rev,extra='',screen='editor') {
  * implemented by GateApp-Bot PR#11; VideoBot does not clone its transport.
  * sessionStore owns durable optimistic CAS, must not use GATE admin sessions.
  */
-export function createCreatorWizard({api,sessionStore,screenTransport,listingStore,mediaProcessor,publishListing,salesProvider,termsUrl=process.env.CREATEVDOBOT_TERMS_URL||''}={}) {
+export function createCreatorWizard({api,sessionStore,screenTransport,listingStore,mediaProcessor,publishListing,salesProvider,dmCleanup,termsUrl=process.env.CREATEVDOBOT_TERMS_URL||''}={}) {
   if(typeof api!=='function'||typeof screenTransport?.show!=='function')
     throw new Error('trusted Telegram/screen transport unavailable');
   requireFunctions(sessionStore,['read','write','setScreen']);
@@ -94,7 +94,7 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
     const previousScreenId=(albumToField||albumToFresh)?null:
       (patch.screenMessageId??old?.screenMessageId);
     const result=await screenTransport.show(ownerId,firstAlbumScreen?null:previousScreenId,drawn);
-    if(firstAlbumScreen && Number.isSafeInteger(previousScreenId) && previousScreenId>0 &&
+    if(!dmCleanup&&firstAlbumScreen && Number.isSafeInteger(previousScreenId) && previousScreenId>0 &&
        previousScreenId!==result.messageId)
       await api('deleteMessage',{chat_id:ownerId,message_id:previousScreenId}).catch(()=>{});
     if(!Number.isSafeInteger(result?.messageId)||result.messageId<=0)throw new Error('WIZARD_SCREEN_UNKNOWN');
@@ -140,7 +140,7 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
     const patch={...old,screen:'field',field,waiting:isPrice?null:field};
     const result=await persistAndRender(ownerId,old,patch,rev=>creatorFieldPanel(draft,field,rev));
     // Telegram deep link generates a /start message; remove only that message.
-    await api('deleteMessage',{chat_id:ownerId,message_id:messageId}).catch(()=>{});
+    if(!dmCleanup)await api('deleteMessage',{chat_id:ownerId,message_id:messageId}).catch(()=>{});
     return result;
   }
 
@@ -154,7 +154,7 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
     const draft=openCreatorEditor({sellerId:String(ownerId),existing:owned});
     const result=await persistAndRender(ownerId,old,{...old,draft,originalDraft:draft,screen:'editor',waiting:null,field:null,previewMessageId:null,albumMessageId:null},
       rev=>statusPanel(draft,rev));
-    await api('deleteMessage',{chat_id:ownerId,message_id:messageId}).catch(()=>{});
+    if(!dmCleanup)await api('deleteMessage',{chat_id:ownerId,message_id:messageId}).catch(()=>{});
     return result;
   }
 
@@ -709,7 +709,10 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
         if(!Array.isArray(response)||response.length!==(prepared.thumbnail.secondFileId?4:3)||
           response.some(m=>!Number.isSafeInteger(m?.message_id)||m.message_id<1))
           warning+='\n⚠️ アルバム表示の応答を確認できません。重複送信は行いません。';
-        else previewMessageId=response.at(-1).message_id;
+        else {
+          if(dmCleanup)await dmCleanup.trackGroup(ownerId,response.map(m=>m.message_id));
+          previewMessageId=response.at(-1).message_id;
+        }
       }catch{
         warning+='\n⚠️ プレビューアルバムの表示を確認できません。重複送信は行いません。';
       }
@@ -783,10 +786,10 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
     const firstVideo=old.waiting==='paidVideo' && old.screen==='await_video';
     // Never erase the only visible video while three-item album creation failed.
     // Preserve the original video as the visible editor anchor until an album exists.
-    const keepOriginalVideo=firstVideo && !previewMessageId;
+    const keepOriginalVideo=firstVideo && !previewMessageId && (!dmCleanup||!!error);
     if(keepOriginalVideo && !error)previewMessageId=messageId;
     let inputDeleteFailed=false;
-    if(!keepOriginalVideo){
+    if(!dmCleanup&&!keepOriginalVideo){
       try{await api('deleteMessage',{chat_id:ownerId,message_id:messageId});}
       catch{inputDeleteFailed=true;}
     }
@@ -801,12 +804,16 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
     const note=(error?'⚠️ '+error:firstVideo||previewWarning?'': '✅ 反映しました。')+
       (previewWarning?'\n'+previewWarning:'')+
       (inputDeleteFailed?'\n入力メッセージを自動削除できませんでした。手動で削除してください。':'');
-    return persistAndRender(ownerId,old,next,
+    const rendered=await persistAndRender(ownerId,old,next,
       rev=>nextScreen==='field'
         ?creatorFieldPanel(draft,old.field||old.waiting,rev,note)
         :nextScreen==='description'
           ?creatorDescriptionPanel(draft,rev,note)
           :statusPanel(draft,rev,note,nextScreen));
+    // Persist the accepted asset/text before deleting the user's message.
+    // Invalid or unconfirmed media is preserved rather than losing the only copy.
+    if(dmCleanup&&!error)await dmCleanup.retire(ownerId,messageId);
+    return rendered;
   }
   return {
     openHome,

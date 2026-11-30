@@ -119,6 +119,7 @@ export async function createCreatorPollingRuntime({
     ...(localApi?{localFileRoot:env.VIDEOBOT_LOCAL_MEDIA_ROOT,maxBytes:2_000_000_000}:{})});
   const saveGenerated=createCreatorDmPreviewUploader({token,fetchImpl:outbound.fetch,
     telegramApi:api,baseUrl,maxBytes:localApi?2_000_000_000:20_000_000,
+    retireTemporary:(owner,id)=>source.dmCleanup.retire(owner,id),
     localMediaRoot:localApi?env.VIDEOBOT_LOCAL_MEDIA_ROOT:null});
   source=createSource({
    pool,telegramApi:api,gateOwner,botToken:token,
