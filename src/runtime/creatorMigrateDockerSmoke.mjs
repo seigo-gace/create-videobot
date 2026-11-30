@@ -428,8 +428,23 @@ try {
    throw Error('STICKER_PUBLIC_PAYMENT_RECEIPT');
  if(!await sales.checkPreCheckout({...pq,id:'ci_pub_other',from:{id:87656}}))
    throw Error('STICKER_PUBLIC_SECOND_BUYER');
- await topicStore.deleted(publicProduct,42);
- if(await sales.checkPreCheckout({...pq,id:'ci_pub_deleted',from:{id:87657}}))throw Error('STICKER_PUBLIC_DELETED_ALLOWED');
+ // Real PostgreSQL: immutable version switch preserves paid orders and message.
+ const revised='sp_'+'c'.repeat(24);
+ const sellerTerms={version:'pack-seller-20261130-v1',url:'https://example.test/terms.html',acceptedAt:'2026-11-30T00:00:00.000Z'};
+ await sales.publish({sellerId:42,packName:name,set:snapshot,priceStars:100,productId:revised,sellerFeeAccepted:true,initiallyPaused:true,sellerTerms});
+ const rebind=await topicStore.rebindVersion({oldProductId:publicProduct,productId:revised,sellerId:42,topic,text:'Revised preview'});
+ if(rebind.status!=='sending'||Number(rebind.telegram_message_id)!==445||await topicStore.getOwned(publicProduct,42))throw Error('PACK_VERSION_MESSAGE_ID_NOT_PRESERVED');
+ const oldSale=await sales.getPublished(publicProduct),newSale=await sales.getPublished(revised),oldPaid=await sales.getPaidOrder(publicOrder.order_id,87654);
+ if(oldSale.status!=='paused'||Number(oldSale.price_stars)!==50||Number(newSale.price_stars)!==100||newSale.seller_terms_version!==sellerTerms.version||new Date(newSale.seller_terms_accepted_at).toISOString()!==sellerTerms.acceptedAt||Number(oldPaid.price_stars)!==50||oldPaid.product_id!==publicProduct)throw Error('PACK_VERSION_IMMUTABLE_ORDERS');
+ const nextQ={...pq,id:'ci_revision_1',invoice_payload:'stkpub:'+revised,total_amount:100,from:{id:87657}};
+ if(await sales.checkPreCheckout(nextQ)||await sales.checkPreCheckout({...pq,id:'ci_old_rejected',from:{id:87658}}))throw Error('PACK_VERSION_PRECHECKOUT_FENCE');
+ await topicStore.publicInvoice(revised,'https://t.me/$ci_revised');
+ await topicStore.confirmVersion({productId:revised,sellerId:42,messageId:445,text:'Revised preview'});
+ const retry=await topicStore.rebindVersion({oldProductId:publicProduct,productId:revised,sellerId:42,topic,text:'Revised preview'});
+ if(retry.status!=='sent'||Number(retry.telegram_message_id)!==445||!await sales.checkPreCheckout(nextQ))throw Error('PACK_VERSION_RESUME_FENCE');
+ await topicStore.deleted(revised,42);
+ if(await sales.checkPreCheckout({...nextQ,id:'ci_pub_deleted',from:{id:87659}}))throw Error('STICKER_PUBLIC_DELETED_ALLOWED');
+ process.stdout.write('DOCKER_NODE_POSTGRES_PACK_VERSION=PASS\n');
  process.stdout.write('DOCKER_NODE_POSTGRES_STICKER_PUBLIC_PAYMENT=PASS\n');
  process.stdout.write('DOCKER_NODE_POSTGRES_STICKER_STARS=PASS\n');
 

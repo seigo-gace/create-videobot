@@ -88,3 +88,10 @@
 - 現在checkoutを保護する切替可否 req_20261112071000000000c026: exit80（現branchはmain/masterではなく、別の変更を所有する可能性）。破壊的なgit switch/clone/worktree追加を行わない。
 - Source CI: https://github.com/seigo-gace/create-videobot/actions/runs/43105210091 success。ただしGserver反映/TG登録/Stars購入/Topic pinのPASSではない。
 - 本番完了には既存checkoutの正規所有者・反映先・稼働Compose/Secret/DB/Telegram実機を実測して、所有権を崩さない既存経路で反映する必要がある。現在のデプロイはNOT_VERIFIED。
+
+## 2026-11-30 aggregate creator pack editor mapping
+- Entry/UI/revision and staged draft: `src/telegram/stickerPackEditor.mjs` (existing session CAS, common screen transport; old unresolved receipts stay with old wizard).
+- Owned list/actual getStickerSet snapshot and durable aggregate mutation: `src/stickers/packAggregate.mjs`; existing inventory/registration/CRUD ports reused via `creatorWiring.mjs`.
+- Prepared media: existing `convertStickerMedia`, `uploadStickerFile`, `createStickerSalePreview`; final registration reuses verified uploaded asset, no second conversion.
+- Version/immutable sale and same public message: `pgStickerSales.mjs`, `pgStickerTopicPosts.mjs`, `topicPublication.mjs`; seller agreement migration 026, no old purchase modifications.
+- Reuse current owner-ordered heavy jobs, shared private screen transport, common Stars price presets. No second poller/ledger/Topic owner.
