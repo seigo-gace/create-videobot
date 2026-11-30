@@ -58,7 +58,7 @@ export function stickerPackPanel(state,revision,{termsUrl=''}={}){
   break;
  case 'name':
   line('📦 新規'+name+'パック作成');line('');line('パック名を入力して送信してください（1〜64文字）。');
-  keys.push([btn('🔙 戻る','list'),btn('❌ キャンセル','cancel')]);break;
+  keys.push([btn('❌ キャンセル','cancel')]);break;
  case 'editor':
   line('📦 パック編集');line('');
   field('パック名',d.title,'title');

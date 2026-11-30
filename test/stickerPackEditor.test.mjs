@@ -41,6 +41,7 @@ test('first screen switches kind and new pack inherits selection; material creat
  assert.deepEqual(f.panel.reply_markup.inline_keyboard.map(r=>r.map(b=>b.text)),[['✓ 🎨 ステッカー','😀 絵文字'],['🔙 戻る','🆕 新規パック作成']]);
  await f.tap('kind_custom_emoji');assert.match(f.panel.text,/絵文字一覧/);
  await f.tap('new');assert.match(f.panel.text,/新規絵文字パック作成/);
+ assert.deepEqual(f.panel.reply_markup.inline_keyboard.map(r=>r.map(b=>b.text)),[['❌ キャンセル']]);
  await f.msg({text:'新しい絵文字'});assert.match(f.panel.text,/収録素材：0個/);
  assert.equal(f.prepared,0);assert.equal(f.applyCalls.length,0);
  await f.tap('add');await f.media('raw1');await f.media('raw2');await f.media('raw3');
