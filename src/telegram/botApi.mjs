@@ -4,15 +4,18 @@
  */
 const METHODS = new Set(['editMessageCaption', 'editMessageMedia', 'editMessageReplyMarkup', 'getMe', 'sendPaidMedia', 'sendPhoto', 'sendAnimation', 'sendVideo', 'sendMediaGroup', 'deleteMessage', 'getFile', 'getStarTransactions', 'getMyStarBalance', 'getMyName', 'getMyDescription', 'getMyShortDescription', 'getMyCommands', 'deleteMyCommands', 'getChatMenuButton', 'setChatMenuButton', 'getWebhookInfo', 'getUpdates', 'setWebhook', 'setMyName', 'setMyDescription', 'setMyShortDescription', 'setMyCommands', 'sendMessage', 'editMessageText', 'answerCallbackQuery', 'uploadStickerFile', 'getStickerSet', 'createNewStickerSet', 'addStickerToSet', 'replaceStickerInSet', 'deleteStickerFromSet', 'setStickerPositionInSet', 'setStickerEmojiList', 'setStickerSetTitle', 'deleteStickerSet', 'sendInvoice', 'createInvoiceLink', 'answerPreCheckoutQuery', 'sendSticker', 'getChat', 'getChatMember', 'pinChatMessage']);
 export function createTelegramBotApi({token, fetchImpl=globalThis.fetch, timeoutMs=8000,
- baseUrl='https://api.telegram.org'}) {
+ baseUrl='https://api.telegram.org', messageMutationApi=null}) {
  if(typeof token!=='string' || !/^\d+:[A-Za-z0-9_-]{30,}$/.test(token)) throw new Error('invalid Bot Token');
  if(typeof fetchImpl!=='function') throw new Error('fetch implementation required');
  if(!['https://api.telegram.org','http://telegram-bot-api:8081'].includes(baseUrl))
    throw Error('unverified Bot API endpoint');
  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<100||timeoutMs>30000) throw new Error('invalid API timeout');
+ if(messageMutationApi!==null && typeof messageMutationApi!=='function') throw new Error('invalid message mutation transport');
+ const mutationMethods=new Set(['deleteMessage','editMessageText','editMessageCaption','editMessageMedia','editMessageReplyMarkup']);
  return async function telegramBotApi(method, params={}) {
   if(!METHODS.has(method)) throw new Error('Telegram method not allowed');
   if(!params || typeof params!=='object'||Array.isArray(params)) throw new Error('invalid Telegram parameters');
+  if(messageMutationApi && mutationMethods.has(method)) return messageMutationApi(method,params);
   // Telegram sticker-file upload is multipart, while all existing methods
   // remain JSON. Keep one authenticated/sanitized transport for both.
   let body,headers;
