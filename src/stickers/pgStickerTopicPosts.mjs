@@ -96,7 +96,7 @@ export function createPostgresStickerTopicPosts(pool){
     }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
   },
   async confirmVersion({productId,sellerId,messageId,text}){
-    const r=await pool.query("UPDATE videobot_sticker_topic_posts SET status='sent',display_text=$4,updated_at=NOW() WHERE product_id=$1 AND seller_user_id=$2 AND telegram_message_id=$3 AND status IN ('sending','sent','needs_reconcile') AND public_invoice_url IS NOT NULL RETURNING product_id",[product(productId),owner(sellerId),positive(messageId),text]);
+    const r=await pool.query("UPDATE videobot_sticker_topic_posts SET status='sent',display_text=$4,updated_at=NOW() WHERE product_id=$1 AND seller_user_id=$2 AND telegram_message_id=$3 AND status IN ('sending','sent','needs_reconcile') AND (public_invoice_url IS NOT NULL OR EXISTS(SELECT 1 FROM videobot_sticker_products p WHERE p.product_id=$1 AND p.price_stars IS NULL)) RETURNING product_id",[product(productId),owner(sellerId),positive(messageId),text]);
     if(r.rowCount!==1)throw Error('STICKER_TOPIC_VERSION_READBACK_FAILED');
   },
   async deleted(productId,sellerId){

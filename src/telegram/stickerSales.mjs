@@ -30,7 +30,7 @@ function actor(update){
    throw Error('STICKER_SALE_OWNER_REQUIRED');
  return {userId:from.id,messageId:m.message_id};
 }
-export function createStickerSalesFlow({api,sessionStore,screenTransport,salesStore,packInventory,publishSnapshot,topicPublisher,giftStore,paidPhotoStore,stickerShopBaseUrl=null,previewMedia=null,dmCleanup}={}){
+export function createStickerSalesFlow({api,sessionStore,screenTransport,salesStore,packInventory,publishSnapshot,topicPublisher,giftStore,paidPhotoStore,stickerShopBaseUrl=null,previewMedia=null,dmCleanup,canSetStars=async()=>true}={}){
  if(typeof api!=='function'||typeof sessionStore?.read!=='function'||
     typeof sessionStore?.write!=='function'||typeof sessionStore?.setScreen!=='function'||
     typeof screenTransport?.show!=='function'||typeof salesStore?.reserveOrder!=='function'||
@@ -249,6 +249,7 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
    });
  }
  async function attemptPublish(userId,d){
+    if(!(await canSetStars(userId)))return exitSale(userId,await sessionStore.read(userId));
    const existing=await salesStore.getPublished(d.productId);
    if(!existing)
      await publishSnapshot({sellerId:userId,packName:d.packName,
@@ -256,6 +257,7 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
    return finishPublish(userId,d);
  }
  async function beginSell({ownerId,packName}){
+    if(!(await canSetStars(ownerId)))return exitSale(ownerId,await sessionStore.read(ownerId));
    const pack=await packInventory.getOwnedPack(ownerId,packName);
    if(!pack)throw Error('STICKER_SALE_PACK_OWNER_REQUIRED');
    const old=await sessionStore.read(ownerId);
@@ -565,7 +567,8 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
        if(['sticker_sale_price','sticker_sale_custom_price'].includes(old?.screen)&&old?.stickerSale?.mode==='seller'){
          const {userId}=actor(update);
          try{
-           if(old.screen==='sticker_sale_price')return show(userId,old,{screen:'sticker_sale_price'});
+           if(!(await canSetStars(userId)))return exitSale(userId,old);
+            if(old.screen==='sticker_sale_price')return show(userId,old,{screen:'sticker_sale_price'});
            let stars;
            try { stars=parseCreatorStarsPrice(m.text); }
            catch { return show(userId,old,{screen:'sticker_sale_custom_price'}); }
@@ -584,6 +587,7 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
      return {handled:true,staleButton:true};
    if(old.stickerPending||old.stickerEditPending)return {handled:true,locked:true};
    const action=match[1],d=old.stickerSale??{};
+    if(d.mode==='seller'&&(/^(sale:price|sale:custom_price|sale:publish|sale:confirm|sale:accept)/.test(action))&&!(await canSetStars(userId)))return exitSale(userId,old);
    if(action==='sale:cancel')return exitSale(userId,old);
    if(action==='sale:support')
      return show(userId,old,{screen:'sticker_sale_support',

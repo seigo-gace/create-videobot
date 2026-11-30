@@ -3,8 +3,8 @@
 import {STICKER_MANAGEMENT_FEE_POLICY_ID} from '../sales/managementFee.mjs';
 function validProduct(p){
  if(!p||typeof p.product_id!=='string'||!/^sp_[a-f0-9]{24}$/.test(p.product_id)||
-    !Number.isSafeInteger(Number(p.price_stars))||Number(p.price_stars)<1||
-    Number(p.price_stars)>25000||typeof p.title!=='string'||!p.title)
+    (p.price_stars!==null&&(!Number.isSafeInteger(Number(p.price_stars))||Number(p.price_stars)<1||
+    Number(p.price_stars)>25000))||typeof p.title!=='string'||!p.title)
    throw Error('STICKER_TOPIC_PRODUCT_INVALID');
 }
 function stickerPaidCaption({product,description=''}={}){
@@ -36,13 +36,14 @@ function previewCaption(product,index,description=''){
  validProduct(product);
  const items=typeof product.items==='string'?JSON.parse(product.items):product.items;
  if(!Array.isArray(items)||items.length<1||items.length>200||!Number.isSafeInteger(index)||index<0||index>=items.length)throw Error('STICKER_TOPIC_PREVIEW_INDEX');
- return '🎨 '+product.title+'\nプレビュー：'+(index+1)+' / '+items.length+'\n販売価格：'+Number(product.price_stars)+' ⭐'+(description?'\n'+description:'');
+ return '🎨 '+product.title+'\nプレビュー：'+(index+1)+' / '+items.length+'\n販売価格：'+(product.price_stars===null?'無料':Number(product.price_stars)+' ⭐')+(description?'\n'+description:'');
 }
 function previewKeyboard(product,index,url){
  const n=typeof product.items==='string'?JSON.parse(product.items).length:product.items.length;
- if(!/^https:\/\/t\.me\/\$[A-Za-z0-9_-]+$/.test(url))throw Error('STICKER_PUBLIC_INVOICE_INVALID');
+ const free=product.price_stars===null;
+ if(free?!/^https:\/\/t\.me\/(?:addstickers|addemoji)\/[A-Za-z0-9_]{1,64}$/.test(url):!/^https:\/\/t\.me\/\$[A-Za-z0-9_-]+$/.test(url))throw Error('STICKER_PUBLIC_INVOICE_INVALID');
  const nav=(text,i)=>({text,callback_data:'stkpage:'+product.product_id+':'+i});
- return {inline_keyboard:[[nav('⬅️',(index+n-1)%n),{text:'⭐ 購入',url},nav('➡️',(index+1)%n)]]};
+ return {inline_keyboard:[[nav('⬅️',(index+n-1)%n),{text:free?'追加する':'⭐ 購入',url},nav('➡️',(index+1)%n)]]};
 }
 function catalogKeyboard(product,username){
  validProduct(product);
@@ -89,6 +90,10 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
  const native=catalogMode&&typeof previewMedia==='function';
  const getItems=p=>typeof p.items==='string'?JSON.parse(p.items):p.items;
  const invoiceFor=async product=>{
+   if(product.price_stars===null){
+    if(!/^[A-Za-z][A-Za-z0-9_]{1,63}$/.test(product.pack_name)||!['regular','custom_emoji'].includes(product.kind))throw Error('FREE_PACK_LINK_INVALID');
+    return 'https://t.me/'+(product.kind==='custom_emoji'?'addemoji/':'addstickers/')+product.pack_name;
+   }
    const receipt=await receiptStore.getPublic(product.product_id);
    if(!receipt||!['sending','sent','needs_reconcile'].includes(receipt.status))throw Error('STICKER_PUBLIC_RECEIPT_REQUIRED');
    if(receipt.public_invoice_url)return receipt.public_invoice_url;
@@ -137,6 +142,7 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
  };
  async function publish({sellerId,productId,description='',verifyPreview=false}={}){
    const {product,topic}=await guard({sellerId,productId});
+   if(product.price_stars===null&&!native)throw Error('FREE_PACK_NATIVE_PREVIEW_REQUIRED');
    const bot=await identity();
    await assertOwnPostingAccess({topic,botId:bot.id});
    const legacyText=catalogMode?catalogText({product,description}):
@@ -254,7 +260,7 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
    if(typeof cb.id!=='string'||!Number.isSafeInteger(cb.from?.id)||cb.from.id<=0)return {handled:true,invalid:true};
    await telegramApi('answerCallbackQuery',{callback_query_id:cb.id});
    const product=await salesStore.getPublished(match[1]),receipt=await receiptStore.getPublic(match[1]);
-   if(!product||product.status!=='published'||receipt?.status!=='sent'||!receipt.public_invoice_url||
+   if(!product||product.status!=='published'||receipt?.status!=='sent'||(product.price_stars!==null&&!receipt.public_invoice_url)||
       m?.chat?.type!=='supergroup'||m.chat.id!==Number(receipt.chat_id)||m.message_id!==Number(receipt.telegram_message_id)||
       m.message_thread_id!==Number(receipt.message_thread_id)||m.from?.id!==(await identity()).id)return {handled:true,stale:true};
    const index=Number(match[2]),description=descriptionOf(product,receipt);

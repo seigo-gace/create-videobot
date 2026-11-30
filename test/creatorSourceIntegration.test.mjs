@@ -61,7 +61,7 @@ function offline(){
    fetchSource:async()=>{throw Error('preview media unavailable');},
    saveGenerated:async()=>{throw Error('media storage unavailable');}
   },
-  gateOwner:{
+  gateOwner:{verifyStarsPriceOwner:async()=>true,
    getVerifiedVideoTopic:async()=>{throw Error('No live topic');},
    verifyMembership:async()=>false,
    verifyReview:async()=>false,

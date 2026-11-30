@@ -68,7 +68,8 @@ export function stickerPackPanel(state,revision,{termsUrl=''}={}){
   field('パック名',d.title,'title');
   field('説明',d.description,'description');
   field('収録素材',String(d.items?.length??0)+'個','items',!!d.items?.length);
-  field('販売価格',d.price==null?'':d.price+' ⭐','price',d.price!=null);
+  if(p.starsPricingAllowed===false)line('販売価格：'+(d.price==null?'無料':d.price+' ⭐（既存）'));
+  else field('販売価格',d.price==null?'無料':d.price+' ⭐','price',d.price!=null);
   if(d.packName){line('');line('状態：'+(d.saleStatus==='published'?'販売中':d.saleStatus==='paused'?'販売停止':'未投稿'));if(d.accepted&&d.termsVersion===PACK_SELLER_TERMS_VERSION&&d.termsUrl===termsUrl)line('☑ 規約約款同意済み');}
   line('');line(d.packName?'📝 編集方法':'📝 登録方法');
   line('変更したい項目の［編集］をタップしてください。');
@@ -106,16 +107,18 @@ export function stickerPackPanel(state,revision,{termsUrl=''}={}){
   keys.push([btn('🔙 戻る','item_back')]);break;
  case 'terms':
   line('📋 投稿前の規約・約款確認');line('');
-  line('🎨 パック名：'+d.title);line('📦 収録数：'+d.items.length+'個');line('⭐ 販売価格：'+d.price+' Stars');line('');
+  line('🎨 パック名：'+d.title);line('📦 収録数：'+d.items.length+'個');line('販売価格：'+(d.price==null?'無料':d.price+' ⭐'));line('');
+  if(d.price!=null){
   const fee=splitStarsExact(d.price);
   line('💰 売上の内訳');line('運営管理費（30%）：'+formatTenths(fee.managementFeeTenths)+' Stars');
   line('投稿者分（70%）：'+formatTenths(fee.creatorShareTenths)+' Stars（計算上）');
   if(!fee.integralSettlementReady)line('※ 1 Star未満の精算端数の取扱いは未確定です。');
   line('※ 実際の払出方法は未確定です。');line('');
+  }
   line('■ 投稿・販売に関する注意事項');
   line('・投稿者は、使用素材の著作権・肖像権など、公開および販売に必要な権利を有していることを保証します。');
   line('・無断転載、第三者の権利を侵害する素材、違法な素材の販売は禁止します。');
-  line('・Telegram公式Starsで販売し、売上の30%を運営管理費とします。');
+  line(d.price==null?'・無料公開です。Stars決済は発生しません。':'・Telegram公式Starsで販売し、売上の30%を運営管理費とします。');
   line('・Telegramの仕様上、登録パックの第三者への共有を完全には制限できません。');
   line('・パックの変更や販売停止後も、既存購入者の購入済み素材の取得権利を維持します。');
   line('・通常の自己都合返金はありません（法令・Telegram公式の正当な例外を除く）。');
@@ -136,7 +139,7 @@ export function stickerPackPanel(state,revision,{termsUrl=''}={}){
  return {text:lines.join('\n'),...(entities.length?{entities}:{}),...(p.view==='terms'&&isLink(termsUrl)?{termsUrl}:{}),reply_markup:{inline_keyboard:keys},...(item?{item}: {})};
 }
 
-export function createStickerPackEditor({api,sessionStore,screenTransport,catalog,prepare,preview,apply,dmCleanup,termsUrl=''}={}){
+export function createStickerPackEditor({api,sessionStore,screenTransport,catalog,prepare,preview,apply,dmCleanup,termsUrl='',canSetStars=async()=>true}={}){
  if(![api,prepare,preview,apply,catalog?.list,catalog?.open].every(x=>typeof x==='function'))throw Error('PACK_EDITOR_PORTS_MISSING');
  async function retire(id,messageId){
   if(!safeId(messageId))return false;
@@ -162,7 +165,7 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
    await sessionStore.recordRetiredPackScreens(id,current,[...already].slice(-100)).catch(()=>{});
  }
  async function write(id,old,patch,{draw=true,fresh=false,acceptedInputId=null}={}){
-  const next={...old,screen:'sticker_pack_editor',waiting:null,packEditor:{...old?.packEditor,...patch,uiVersion:PACK_UI_VERSION},revision:(old?.revision??0)+1};
+  const next={...old,screen:'sticker_pack_editor',waiting:null,packEditor:{...old?.packEditor,...patch,starsPricingAllowed:await canSetStars(id),uiVersion:PACK_UI_VERSION},revision:(old?.revision??0)+1};
   await sessionStore.write(id,old?.revision??0,next);
   // Same acceptance boundary as the video editor: persist, consume input,
   // then update the existing screen. Do not delete invalid media or text.
@@ -219,7 +222,7 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
  }
  const viewItem=p=>p.view==='batch'||p.itemOrigin==='batch';
  const rowsFor=p=>viewItem(p)?p.batch:p.draft.items;
- const validDraft=d=>d?.title&&d.items?.length>0&&Number.isSafeInteger(d.price)&&d.price>=1&&d.price<=25000;
+ const validDraft=d=>d?.title&&d.items?.length>0&&(d.price==null||Number.isSafeInteger(d.price)&&d.price>=1&&d.price<=25000);
  async function handle(update){
   const m=update?.message??update?.callback_query?.message,cb=update?.callback_query;
   const from=cb?.from??update?.message?.from;
@@ -261,6 +264,7 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
    }
    const a=action[1],v=p.view,change=(patch)=>write(id,old,{error:'',...patch});
    if(p.pending)return a==='resume'?commit(id,old,'resume'):{handled:true,locked:true};
+   if((a==='price'||a==='custom'||a.startsWith('price_'))&&!(await canSetStars(id)))return change({view:'editor',error:'現在、Stars価格は設定できません。'});
    if(v==='list'){
     if(a==='home')return home(id,old);
     if(a==='kind_regular'||a==='kind_custom_emoji')return list(id,old,{kind:a.slice(5)});
@@ -281,11 +285,16 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
     if(['title','description','price','add','delete'].includes(a))return change({view:a,batch:[],index:0});
     if(a==='items')return d.items.length?change({view:'items',itemOrigin:'items',index:0}):change({view:'add',batch:[],index:0});
     if(a==='save'){
-     if(!validDraft(d))return change({error:'パック名・収録素材（1個以上）・販売価格を設定してください。'});
+     if(!validDraft(d))return change({error:'パック名・収録素材（1個以上）を設定してください。'});
+     if(d.price!=null&&!(await canSetStars(id))){
+      if(d.productId)return change({error:'既存の有料パックの再販売設定は一時停止中です。'});
+      return change({view:'terms',draft:{...d,price:null,accepted:false}});
+     }
      return d.packName&&d.accepted&&d.termsVersion===PACK_SELLER_TERMS_VERSION&&d.termsUrl===termsUrl&&isLink(termsUrl)?commit(id,old,'change'):change({view:'terms'});
     }
    }
    if(v==='terms'&&a==='agree'&&validDraft(d)&&isLink(termsUrl)){
+    if(d.price!=null&&!(await canSetStars(id)))return change({view:'editor',error:'Stars価格設定は一時停止中です。'});
     // Persist the terms reference and acceptance before starting any work.
     const accepted=await write(id,old,{draft:{...d,accepted:true,termsVersion:PACK_SELLER_TERMS_VERSION,termsAcceptedAt:new Date().toISOString(),termsUrl}},{draw:false});
     return commit(id,accepted,d.packName?'change':'create');
@@ -325,7 +334,7 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
    return title?change({view:'editor',draft:{...d,title}}):change({error:'パック名は1行の1〜64文字で入力してください。'});
   }
   if(p.view==='description')return typeof val==='string'&&val.length<=400?change({view:'editor',draft:{...d,description:val}}):change({error:'説明は400文字以内で入力してください。'});
-  if(p.view==='custom'){let price;try{price=parseCreatorStarsPrice(val);}catch{return change({error:'1〜25000の整数を入力してください。'});}return change({view:'editor',draft:{...d,price}});}
+  if(p.view==='custom'){if(!(await canSetStars(id)))return change({view:'editor',error:'現在、Stars価格は設定できません。'});let price;try{price=parseCreatorStarsPrice(val);}catch{return change({error:'1〜25000の整数を入力してください。'});}return change({view:'editor',draft:{...d,price}});}
   if(['add','batch','replace'].includes(p.view)){
    const f=source(m);
    if(!f?.file_id||f.file_size>20_000_000)return change({error:'20MB以下の画像・GIF・動画を送信してください。'});

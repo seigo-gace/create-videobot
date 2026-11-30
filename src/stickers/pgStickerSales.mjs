@@ -27,7 +27,8 @@ export function createPostgresStickerSales(pool){
  return {
   async publish({sellerId,packName,set,priceStars,productId,sellerFeeAccepted=false,initiallyPaused=false,sellerTerms=null}={}){
    if(sellerFeeAccepted!==true)throw Error('STICKER_SALE_FEE_ACCEPTANCE_REQUIRED');
-   const seller=positive(sellerId,'SELLER'),name=pack(packName),stars=price(priceStars),product=key(productId,'sp');
+   const seller=positive(sellerId,'SELLER'),name=pack(packName),stars=priceStars===null?null:price(priceStars),product=key(productId,'sp');
+   if(stars===null&&sellerTerms===null)throw Error('FREE_PACK_TERMS_REQUIRED');
    if(set?.name!==name)throw Error('STICKER_SALE_SNAPSHOT_PACK_MISMATCH');
    if(sellerTerms!==null&&(typeof sellerTerms.version!=='string'||!sellerTerms.version||sellerTerms.version.length>64||typeof sellerTerms.url!=='string'||sellerTerms.url.length>512||!/^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9/_-]+\.html$/.test(sellerTerms.url)||!Number.isFinite(Date.parse(sellerTerms.acceptedAt))))throw Error('STICKER_SELLER_TERMS_INVALID');
    const items=snapshot(set),client=await pool.connect();
@@ -45,7 +46,7 @@ export function createPostgresStickerSales(pool){
        const row=previous.rows[0];
        if(String(row.seller_user_id)!==String(seller)||row.pack_name!==name||
           row.kind!==set.sticker_type||row.title!==set.title||
-          Number(row.price_stars)!==stars||
+          (row.price_stars==null?null:Number(row.price_stars))!==stars||
            Number(row.management_fee_bps)!==MANAGEMENT_FEE_BASIS_POINTS||row.fee_policy_id!==STICKER_MANAGEMENT_FEE_POLICY_ID||!row.fee_terms_accepted_at||
           JSON.stringify(itemsOf(row))!==JSON.stringify(items)||sellerTerms!==null&&(row.seller_terms_version!==sellerTerms.version||row.seller_terms_url!==sellerTerms.url||new Date(row.seller_terms_accepted_at).toISOString()!==new Date(sellerTerms.acceptedAt).toISOString()))
          throw Error('STICKER_SALE_PUBLISH_IDEMPOTENCY_CONFLICT');
@@ -81,7 +82,7 @@ export function createPostgresStickerSales(pool){
   async listPublished({offset=0}={}){
    if(!Number.isSafeInteger(offset)||offset<0||offset>10000)throw Error('STICKER_CATALOG_OFFSET_INVALID');
    const q=await pool.query(
-     "SELECT product_id,title,price_stars,jsonb_array_length(items) AS count FROM videobot_sticker_products WHERE status='published' ORDER BY created_at DESC,product_id LIMIT 11 OFFSET $1",
+     "SELECT product_id,title,price_stars,jsonb_array_length(items) AS count FROM videobot_sticker_products WHERE status='published' AND price_stars IS NOT NULL ORDER BY created_at DESC,product_id LIMIT 11 OFFSET $1",
      [offset]);
    return q.rows;
   },
@@ -93,7 +94,7 @@ export function createPostgresStickerSales(pool){
   async reserveOrder({productId,buyerId,deferTerms=false}={}){
    const product=key(productId,'sp'),buyer=positive(buyerId,'BUYER');
    const q=await pool.query(
-     "INSERT INTO videobot_sticker_orders (order_id,product_id,buyer_user_id,price_stars,terms_accepted_at,management_fee_bps,fee_policy_id,management_fee_tenths,creator_share_tenths) SELECT $1,p.product_id,$3,p.price_stars,CASE WHEN $4::boolean THEN NULL ELSE NOW() END,p.management_fee_bps,p.fee_policy_id,p.price_stars*3,p.price_stars*7 FROM videobot_sticker_products p WHERE p.product_id=$2 AND p.status='published' AND p.management_fee_bps=3000 AND p.fee_policy_id='sticker-admin-30-20261113' AND p.fee_terms_accepted_at IS NOT NULL ON CONFLICT(product_id,buyer_user_id) DO NOTHING RETURNING order_id,invoice_state,price_stars,invoice_url",
+     "INSERT INTO videobot_sticker_orders (order_id,product_id,buyer_user_id,price_stars,terms_accepted_at,management_fee_bps,fee_policy_id,management_fee_tenths,creator_share_tenths) SELECT $1,p.product_id,$3,p.price_stars,CASE WHEN $4::boolean THEN NULL ELSE NOW() END,p.management_fee_bps,p.fee_policy_id,p.price_stars*3,p.price_stars*7 FROM videobot_sticker_products p WHERE p.product_id=$2 AND p.status='published' AND p.price_stars IS NOT NULL AND p.management_fee_bps=3000 AND p.fee_policy_id='sticker-admin-30-20261113' AND p.fee_terms_accepted_at IS NOT NULL ON CONFLICT(product_id,buyer_user_id) DO NOTHING RETURNING order_id,invoice_state,price_stars,invoice_url",
      [id('so'),product,buyer,deferTerms===true]);
    if(q.rowCount===1)return {...q.rows[0],newOrder:true};
    const existing=await pool.query(

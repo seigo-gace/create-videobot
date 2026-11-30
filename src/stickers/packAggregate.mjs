@@ -9,7 +9,7 @@ const nonempty=x=>typeof x==='string'&&x.length>0;
 const desc=(p,receipt)=>{
  if(!p)return '';
  const n=itemsOf(p)?.length??0;
- const first='🎨 '+p.title+'\nプレビュー：1 / '+n+'\n販売価格：'+Number(p.price_stars)+' ⭐';
+ const first='🎨 '+p.title+'\nプレビュー：1 / '+n+'\n販売価格：'+(p.price_stars==null?'無料':Number(p.price_stars)+' ⭐');
  const legacy='🎨 '+p.title+'\n⭐ '+Number(p.price_stars)+' Stars · '+n+'個';
  const text=String(receipt??'');
  for(const prefix of [first,legacy]){if(text===prefix)return '';if(text.startsWith(prefix+'\n'))return text.slice(prefix.length+1);}
@@ -45,7 +45,7 @@ export function createStickerPackCatalog({pool,inventory,api}){
    // Never pick an arbitrary post when legacy duplicate publication is present.
    const p=posts[0]??q.rows[0]??null;
    const rows=setItems(set),description=p?.post_status==='sent'?desc(p,p.display_text):'';
-   return {kind,packName,title:set.title,description:description??'',price:p?Number(p.price_stars):null,
+   return {kind,packName,title:set.title,description:description??'',price:p?.price_stars==null?null:Number(p.price_stars),
     productId:p?.product_id??null,postStatus:p?.post_status??null,saleStatus:p?.post_status==='sent'&&p.status==='published'?'published':p?.status==='paused'?'paused':'unposted',
     saleConflict:description===null||posts.length>1||q.rows.filter(x=>x.status==='published').length>1||['sending','needs_reconcile'].includes(p?.post_status),
     accepted:!!p?.seller_terms_accepted_at,termsVersion:p?.seller_terms_version??null,termsUrl:p?.seller_terms_url??null,termsAcceptedAt:p?.seller_terms_accepted_at??null,baseTitle:set.title,baseItems:rows,items:rows.map(x=>({...x}))};
@@ -74,9 +74,11 @@ async function fenceDestructive(pool,owner,packName,{deletePack=false}={}){
  }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
 }
 
-export function createStickerPackAggregate({pool,api,inventory,salesStore,topicPublisher,publishSticker,reconcileSticker,releasePendingSticker,editPack,gateOwner}){
+export function createStickerPackAggregate({pool,api,inventory,salesStore,topicPublisher,publishSticker,reconcileSticker,releasePendingSticker,editPack,gateOwner,canSetStars=async()=>true}){
  return async function apply({owner,pending,checkpoint}){
   let p=structuredClone(pending);
+  if(p.mode!=='delete'&&p.draft?.price!=null&&!(await canSetStars(owner)))
+   throw refusal('Stars価格設定は一時停止中です。既存の取引は保持します。');
   const save=async patch=>{p={...p,...patch};await checkpoint(structuredClone(p));};
   const d=()=>p.draft;
   const readSet=async name=>{
@@ -90,7 +92,7 @@ export function createStickerPackAggregate({pool,api,inventory,salesStore,topicP
    if(!topicPublisher)throw refusal('投稿先を確認できません。');
    if(draft.saleConflict)throw refusal('既存投稿の状態を確定できません。重複投稿防止のため処理を開始していません。');
    if(!['create','change','delete'].includes(p.mode)||!['regular','custom_emoji'].includes(draft.kind))throw refusal('パックの種類を確認できません。');
-   if(p.mode!=='delete'&&(!draft.accepted||!draft.termsVersion||!draft.termsUrl||!draft.termsAcceptedAt||!draft.title||!Number.isSafeInteger(draft.price)||draft.price<1||draft.price>25000||!draft.items.length||draft.items.length>(draft.kind==='regular'?120:200)))throw refusal('登録内容を確認してください。');
+   if(p.mode!=='delete'&&(!draft.accepted||!draft.termsVersion||!draft.termsUrl||!draft.termsAcceptedAt||!draft.title||(draft.price!=null&&(!Number.isSafeInteger(draft.price)||draft.price<1||draft.price>25000))||!draft.items.length||draft.items.length>(draft.kind==='regular'?120:200)))throw refusal('登録内容を確認してください。');
    const topic=await gateOwner.getVerifiedStickerTopic({sellerId:owner,purpose:'sticker'});
    if(!topic||await gateOwner.verifyMembership({sellerId:String(owner),chatId:topic.chatId})!==true||
       await gateOwner.verifyRelease({purpose:'sticker',chatId:topic.chatId,threadId:topic.threadId})!==true)throw refusal('投稿先または参加権限を確認できません。');
@@ -187,7 +189,7 @@ export function createStickerPackAggregate({pool,api,inventory,salesStore,topicP
     const old=draft.productId;
     const previous=old?await salesStore.getPublished(old):null;
     // Description-only updates need not mint a new product or invoice.
-    const same=previous&&previous.seller_terms_version===draft.termsVersion&&previous.seller_terms_url===draft.termsUrl&&previous.seller_terms_accepted_at&&Number(previous.price_stars)===draft.price&&previous.title===draft.title&&
+    const same=previous&&previous.seller_terms_version===draft.termsVersion&&previous.seller_terms_url===draft.termsUrl&&previous.seller_terms_accepted_at&&(previous.price_stars==null?null:Number(previous.price_stars))===draft.price&&previous.title===draft.title&&
       itemsOf(previous)?.length===set.stickers.length&&itemsOf(previous).every((x,i)=>x.file_unique_id===set.stickers[i].file_unique_id);
     if(same&&draft.postStatus==='sent'&&previous.status==='published'){
      const r=await topicPublisher.edit({sellerId:owner,productId:old,description:draft.description??'',retryKnownTarget:true});
