@@ -15,6 +15,9 @@ const safeId=x=>Number.isSafeInteger(x)&&x>0;
 const wrap=(i,n)=>n?(i+n)%n:0;
 const isLink=(s)=>typeof s==='string'&&/^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9/_-]+\.html$/.test(s);
 const own=(s)=>s?.screen==='sticker_pack_editor';
+const ownedPackScreen=m=>m?.from?.is_bot===true&&String(m.from.username??'').toLowerCase()==='createvdobot'&&
+ (m.reply_markup?.inline_keyboard??[]).some(row=>row.some(b=>/^(?:pk:|sticker:)/.test(b.callback_data??'')));
+
 const titleOf=d=>d?.title??'';
 const oldLocked=s=>!!(s?.stickerPending||s?.stickerEditPending||s?.stickerSale?.mode==='seller'&&['sticker_sale_publishing','sticker_sale_publish_unknown','sticker_sale_post_unknown','sticker_sale_post_deleting'].includes(s.screen));
 
@@ -50,7 +53,7 @@ export function stickerPackPanel(state,revision,{termsUrl=''}={}){
    field(r.title,'','open_'+i,true);
    // The list uses title only, not the editor field's colon separator.
    lines[lines.length-1]='［編集］ '+r.title;
-   line('　'+r.count+'個｜'+(r.saleStatus==='published'?'販売中：'+r.price+' ⭐':r.saleStatus==='unknown'?'投稿結果未確認':r.saleStatus==='paused'?'販売停止':'未投稿'));
+   line('　'+(r.count===null?'収録数確認不可':r.count+'個')+'｜'+(r.saleStatus==='published'?'販売中：'+r.price+' ⭐':r.saleStatus==='unknown'?'投稿結果未確認':r.saleStatus==='paused'?'販売停止':'未投稿'));
   }
   keys.push([btn((p.kind==='regular'?'✓ ':'')+'🎨 ステッカー','kind_regular'),btn((p.kind==='custom_emoji'?'✓ ':'')+'😀 絵文字','kind_custom_emoji')],
     [btn('🔙 戻る','home'),btn('🆕 新規パック作成','new')]);
@@ -134,20 +137,48 @@ export function stickerPackPanel(state,revision,{termsUrl=''}={}){
 
 export function createStickerPackEditor({api,sessionStore,screenTransport,catalog,prepare,preview,apply,termsUrl=''}={}){
  if(![api,prepare,preview,apply,catalog?.list,catalog?.open].every(x=>typeof x==='function'))throw Error('PACK_EDITOR_PORTS_MISSING');
- async function write(id,old,patch,{draw=true}={}){
+ async function retire(id,messageId){
+  if(!safeId(messageId))return false;
+  try{if(await api('deleteMessage',{chat_id:id,message_id:messageId})===true)return true;}catch{}
+  // Telegram cannot delete messages older than its deletion window. Retire
+  // only known bot-owned navigation screens, not receipts or buyer media.
+  const text='この操作画面は終了しました。',reply_markup={inline_keyboard:[]};
+  try{await api('editMessageText',{chat_id:id,message_id:messageId,text,reply_markup});return true;}catch{}
+  try{await api('editMessageCaption',{chat_id:id,message_id:messageId,caption:text,reply_markup});return true;}catch{}
+  try{await api('editMessageReplyMarkup',{chat_id:id,message_id:messageId,reply_markup});return true;}catch{}
+  return false;
+ }
+ async function cleanHistory(id,current,old){
+  if(typeof sessionStore.listPriorPackScreens!=='function')return;
+  const known=await sessionStore.listPriorPackScreens(id).catch(()=>[]);
+  const already=new Set(old?.packEditor?.retiredScreenIds??[]);
+  for(const msg of known){
+   if(msg===current||already.has(msg))continue;
+   if(await retire(id,msg))already.add(msg);
+  }
+  if(typeof sessionStore.recordRetiredPackScreens==='function')
+   await sessionStore.recordRetiredPackScreens(id,current,[...already].slice(-100)).catch(()=>{});
+ }
+ async function write(id,old,patch,{draw=true,fresh=false}={}){
   const next={...old,screen:'sticker_pack_editor',waiting:null,packEditor:{...old?.packEditor,...patch},revision:(old?.revision??0)+1};
   await sessionStore.write(id,old?.revision??0,next);
   if(!draw)return next;
   let panel=stickerPackPanel(next,next.revision,{termsUrl});
   if(panel.item){try{const media=await preview(panel.item);panel={...panel,stickerSalePreview:media,editStickerSalePreview:true};}catch{panel.text+='\n⚠️ 画像を取得できません。素材は保持されています。';}}
-  const result=await screenTransport.show(id,next.screenMessageId??null,panel);
-  if(result.messageId!==next.screenMessageId)await sessionStore.setScreen(id,next.revision,result.messageId);
+  const previous=next.screenMessageId??null;
+  const result=await screenTransport.show(id,fresh?null:previous,{...panel,retainPrevious:true});
+  if(result.messageId!==previous)await sessionStore.setScreen(id,next.revision,result.messageId);
+  if(previous&&previous!==result.messageId){
+   if(await retire(id,previous)&&typeof sessionStore.recordRetiredPackScreens==='function')
+    await sessionStore.recordRetiredPackScreens(id,result.messageId,[...new Set([...(old?.packEditor?.retiredScreenIds??[]),previous])].slice(-100)).catch(()=>{});
+  }
+  if(next.packEditor.view==='list')await cleanHistory(id,result.messageId,await sessionStore.read(id));
   return {handled:true};
  }
- async function list(id,old,{kind=old?.packEditor?.kind??'regular',page=0,notice=''}={}){
+ async function list(id,old,{kind=old?.packEditor?.kind??'regular',page=0,notice='',fresh=false}={}){
   let rows=await catalog.list(id,kind,page);
   if(page>0&&!rows.length){page--;rows=await catalog.list(id,kind,page);}
-  return write(id,old,{view:'list',kind,page,rows:rows.slice(0,10),hasNext:rows.length>10,notice,error:'',draft:null,batch:[],pending:null});
+  return write(id,old,{view:'list',kind,page,rows:rows.slice(0,10),hasNext:rows.length>10,notice,error:'',draft:null,batch:[],pending:null},{fresh});
  }
  async function home(id,old){
   const next={...old,screen:'home',waiting:null,packEditor:null,revision:old.revision+1};
@@ -184,6 +215,12 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
   if(m?.chat?.type!=='private'||!safeId(m.chat.id)||from?.id!==m.chat.id)return {handled:false};
   const id=m.chat.id,old=await sessionStore.read(id),p=old?.packEditor??{},d=p.draft;
   if(oldLocked(old))return {handled:false};
+  const plainStart=/^\/start(?:@[A-Za-z0-9_]+)?$/.test(m.text?.trim()??'');
+  if(plainStart&&own(old)){
+   if(p.pending)return write(id,old,{view:'pending'},{fresh:true});
+   if(p.view==='list')return list(id,old,{page:p.page??0,fresh:true});
+   return write(id,old,{},{fresh:true});
+  }
   const entry=cb?.data==='menu:stickers'||/^\/start(?:@[A-Za-z0-9_]+)?\s+sticker$/.test(m.text?.trim()??'');
   const deep=/^\/start(?:@[A-Za-z0-9_]+)?\s+ved_pk_([a-z0-9_]+)_r([1-9][0-9]*)$/.exec(m.text?.trim()??'');
   const action=cb?/^pk:([a-z0-9_]+)\|r([1-9][0-9]*)$/.exec(cb.data??''):deep;
@@ -191,7 +228,7 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
    if(cb)await api('answerCallbackQuery',{callback_query_id:cb.id});
    if(cb&&old?.screenMessageId&&m.message_id!==old.screenMessageId)return {handled:true,stale:true};
    if(p.pending)return write(id,old,{view:'pending'});
-   return list(id,old,{kind:kinds.includes(p.kind)?p.kind:'regular'});
+   return list(id,old,{kind:kinds.includes(p.kind)?p.kind:'regular',fresh:!cb});
   }
   // Legacy unresolved receipts still go to their original owner. An obsolete
   // ordinary creator keyboard enters the aggregate list, not an immediate write.
@@ -204,7 +241,13 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
   }
   if(action){
    if(cb)await api('answerCallbackQuery',{callback_query_id:cb.id});
-   if(!own(old)||Number(action[2])!==old.revision||cb&&m.message_id!==old.screenMessageId)return {handled:true,stale:true};
+   if(!own(old)||Number(action[2])!==old.revision||cb&&m.message_id!==old.screenMessageId){
+    if(cb&&m.message_id!==old?.screenMessageId&&ownedPackScreen(m)){
+     await retire(id,m.message_id);
+     if(own(old))return p.view==='list'?list(id,old,{page:p.page??0}):write(id,old,{});
+    }
+    return {handled:true,stale:true};
+   }
    const a=action[1],v=p.view,change=(patch)=>write(id,old,{error:'',...patch});
    if(p.pending)return a==='resume'?commit(id,old,'resume'):{handled:true,locked:true};
    if(v==='list'){

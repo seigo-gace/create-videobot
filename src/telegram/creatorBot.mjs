@@ -8,7 +8,7 @@ import { createCreatorWizard } from './creatorWizard.mjs';
  */
 export function createCreatorBotUpdateHandler(options={}) {
   const wizard=createCreatorWizard(options);
-  return async function handleCreatorBotUpdate(update) {
+  async function route(update) {
     // Invoice pre-checkout must be approved/rejected promptly.
     if(update?.pre_checkout_query){
       if(typeof update.pre_checkout_query.invoice_payload==='string'&&
@@ -128,5 +128,14 @@ export function createCreatorBotUpdateHandler(options={}) {
     if(update?.callback_query?.data?.startsWith('menu:'))
       return handleMenuUpdate({api:options.api,update});
     return {handled:false};
+  }
+  return async function handleCreatorBotUpdate(update){
+    const m=update?.message;
+    // Telegram creates an incoming /start for text deep links. Never ask the
+    // user to type it, and clean it even for stale links or failed navigation.
+    const cleanup=m?.chat?.type==='private'&&Number.isSafeInteger(m.chat.id)&&m.chat.id>0&&m.from?.id===m.chat.id&&Number.isSafeInteger(m.message_id)&&m.message_id>0&&/^\/start(?:@[A-Za-z0-9_]+)?(?:\s|$)/.test(String(m.text??'').trim());
+    try{return await route(update);}finally{
+      if(cleanup&&typeof options.api==='function')await options.api('deleteMessage',{chat_id:m.chat.id,message_id:m.message_id}).catch(()=>{});
+    }
   };
 }

@@ -21,7 +21,19 @@ export function createStickerPackCatalog({pool,inventory,api}){
   async list(owner,kind,page){
    if(!Number.isSafeInteger(page)||page<0||!['regular','custom_emoji'].includes(kind))throw Error('PACK_LIST_INPUT_INVALID');
    const r=await pool.query("SELECT p.pack_name,p.title,(SELECT count(*)::int FROM videobot_sticker_items i WHERE i.pack_name=p.pack_name) AS count,s.price_stars,s.sale_status,s.post_status FROM videobot_sticker_packs p LEFT JOIN LATERAL (SELECT q.price_stars,q.status AS sale_status,t.status AS post_status FROM videobot_sticker_products q LEFT JOIN videobot_sticker_topic_posts t ON t.product_id=q.product_id WHERE q.pack_name=p.pack_name AND q.seller_user_id=p.owner_user_id ORDER BY CASE WHEN t.status IN ('sent','sending','needs_reconcile') THEN 0 ELSE 1 END,q.version DESC LIMIT 1) s ON true WHERE p.owner_user_id=$1 AND p.kind=$2 AND p.status='active' ORDER BY p.created_at DESC,p.pack_name LIMIT 11 OFFSET $3",[owner,kind,page*10]);
-   return r.rows.map(x=>({packName:x.pack_name,title:x.title,count:Number(x.count),price:x.price_stars==null?null:Number(x.price_stars),saleStatus:x.post_status==='sent'&&x.sale_status==='published'?'published':['sending','needs_reconcile'].includes(x.post_status)?'unknown':x.sale_status==='paused'?'paused':'unposted'}));
+   const rows=[];
+   for(const x of r.rows){
+    let count=null,title=x.title;
+    try{
+     const set=await api('getStickerSet',{name:x.pack_name});
+     if(set?.name===x.pack_name&&set.sticker_type===kind&&Array.isArray(set.stickers)){
+      await inventory.syncOwnedPackSnapshot({ownerId:owner,packName:x.pack_name,set});
+      count=set.stickers.length;title=set.title;
+     }
+    }catch{/* Never display a stale DB count as confirmed Telegram inventory. */}
+    rows.push({packName:x.pack_name,title,count,price:x.price_stars==null?null:Number(x.price_stars),saleStatus:x.post_status==='sent'&&x.sale_status==='published'?'published':['sending','needs_reconcile'].includes(x.post_status)?'unknown':x.sale_status==='paused'?'paused':'unposted'});
+   }
+   return rows;
   },
   async open(owner,packName,kind){
    const own=await inventory.getOwnedPack(owner,packName);if(!own||own.kind!==kind)return null;

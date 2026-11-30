@@ -63,7 +63,7 @@ export function createVideoBotScreenTransport(telegramApi) {
         protect_content:true,disable_notification:true});
       if(!Number.isSafeInteger(sent?.message_id)||sent.message_id<=0)
         throw Error('STICKER_PREVIEW_SEND_UNKNOWN');
-      if(id!==null&&id!==sent.message_id)
+      if(!panel.retainPrevious&&id!==null&&id!==sent.message_id)
         await telegramApi('deleteMessage',{chat_id:chatId,message_id:id}).catch(()=>{});
       return {messageId:sent.message_id,replaced:false};
     }
@@ -128,7 +128,7 @@ export function createVideoBotScreenTransport(telegramApi) {
     });
     if(!Number.isSafeInteger(sent?.message_id)||sent.message_id<=0)
       throw new Error('WIZARD_NEW_SCREEN_UNKNOWN');
-    if(id!==null&&id!==sent.message_id) {
+    if(!panel.retainPrevious&&id!==null&&id!==sent.message_id) {
       try{await telegramApi('deleteMessage',{chat_id:chatId,message_id:id});}
       catch{/* Non-fatal: old screen's revision is rejected by the state machine. */}
     }

@@ -59,6 +59,19 @@ export function createPostgresCreatorSessionStore(pool) {
       return (r.rows??[]).map(row=>({ownerId:Number(row.owner_user_id),
         updatedAt:row.updated_at}));
     },
+    async listPriorPackScreens(ownerId){
+      validOwner(ownerId);
+      // Only recorded callbacks from this owner's DM to this bot's own pack
+      // editor. Never infer message IDs from a range or touch buyer receipts.
+      const q=await pool.query(
+       "SELECT DISTINCT (payload->'callback_query'->'message'->>'message_id')::bigint AS message_id FROM videobot_owner_update_jobs WHERE owner_id=$1 AND payload->'callback_query'->'message'->'chat'->>'type'='private' AND payload->'callback_query'->'message'->'chat'->>'id'=$1::text AND payload->'callback_query'->'message'->'from'->>'is_bot'='true' AND lower(payload->'callback_query'->'message'->'from'->>'username')='createvdobot' AND payload->'callback_query'->>'data' ~ '^(pk:|sticker:)' AND payload->'callback_query'->'message'->>'message_id' ~ '^[1-9][0-9]{0,14}$' ORDER BY message_id DESC LIMIT 100",[ownerId]);
+      return (q.rows??[]).map(x=>Number(x.message_id)).filter(x=>Number.isSafeInteger(x)&&x>0);
+    },
+    async recordRetiredPackScreens(ownerId,current,ids){
+      validOwner(ownerId);
+      if(!Number.isSafeInteger(current)||current<=0||!Array.isArray(ids)||ids.length>100||ids.some(x=>!Number.isSafeInteger(x)||x<=0||x===current))throw Error('PACK_SCREEN_HISTORY_INVALID');
+      await pool.query("UPDATE videobot_creator_sessions SET state=jsonb_set(state,'{packEditor,retiredScreenIds}',$3::jsonb,true) WHERE owner_user_id=$1 AND screen_message_id=$2 AND state->>'screen'='sticker_pack_editor'",[ownerId,current,JSON.stringify(ids)]);
+    },
     async setScreen(ownerId,revision,messageId) {
       validOwner(ownerId);validRevision(revision);
       if(!Number.isSafeInteger(messageId)||messageId<=0)throw new Error('invalid screen message');

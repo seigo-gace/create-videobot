@@ -185,3 +185,13 @@ test('invoice offer button enters purchase before sticker start handler, without
  assert.equal(invoiceCalls,1);
  assert.equal(stickerCalls,0);
 });
+
+test('private start command is cleaned for successful, stale and failing pack navigation; groups are untouched',async()=>{
+ const calls=[];let fail=false;
+ const handler=createCreatorBotUpdateHandler({api:async(method,params)=>{calls.push({method,params});return true;},sessionStore:{read:async()=>null,write:async()=>null,setScreen:async()=>null},screenTransport:{show:async()=>({messageId:11})},listingStore:{listByOwner:async()=>[]},stickerHandler:async()=>{if(fail)throw Error('navigation failed');return {handled:true,stale:true};}});
+ const msg=(id,text)=>({message:{chat:{id:33,type:'private'},from:{id:33},message_id:id,text}});
+ await handler(msg(21,'/start ved_pk_open_0_r1'));
+ fail=true;await assert.rejects(()=>handler(msg(22,'/start sticker')),/navigation failed/);
+ await handler({message:{chat:{id:-100,type:'supergroup'},from:{id:33},message_id:23,text:'/start'}});
+ assert.deepEqual(calls.filter(x=>x.method==='deleteMessage').map(x=>x.params.message_id),[21,22]);
+});
