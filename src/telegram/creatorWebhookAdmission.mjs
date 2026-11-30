@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
  * HTTP host must supply X-Telegram-Bot-Api-Secret-Token and raw request body,
  * enforce one consumer, await completion before acknowledging Telegram.
  */
-export function createCreatorWebhookAdmission({expectedSecret,handleCreatorUpdate,maxBytes=262144,updateStore}={}) {
+export function createCreatorWebhookAdmission({expectedSecret,handleCreatorUpdate,maxBytes=262144,updateStore,dmCleanup}={}) {
   if(typeof handleCreatorUpdate!=='function'||typeof expectedSecret!=='string'||
      expectedSecret.length<20||!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>262144)
     throw new Error('webhook admission unavailable');
@@ -19,6 +19,7 @@ export function createCreatorWebhookAdmission({expectedSecret,handleCreatorUpdat
     // Authorization *before* decoding or any SQL/Telegram/side effects.
     verifyTelegramWebhookHeader(secretHeader,expectedSecret);
     const update=validateTelegramUpdateSize(body,maxBytes);
+    if(dmCleanup)await dmCleanup.consumeCommand(update);
     if(updateStore) {
       const digest=createHash('sha256').update(body).digest('hex');
       const recoverStickerPayment=

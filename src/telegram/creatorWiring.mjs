@@ -391,7 +391,7 @@ export function createVideoBotSourceModule({
     stickerPaidPhotoPurchase:stickerSales.paidMediaPurchase
   });
   const handleTelegramWebhook=createCreatorWebhookAdmission({
-    expectedSecret:webhookSecret,handleCreatorUpdate,updateStore
+    expectedSecret:webhookSecret,handleCreatorUpdate,updateStore,dmCleanup
   });
   return Object.freeze({
     handleTelegramWebhook,

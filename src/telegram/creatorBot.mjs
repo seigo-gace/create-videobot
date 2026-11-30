@@ -54,6 +54,19 @@ export function createCreatorBotUpdateHandler(options={}) {
     if(update?.callback_query?.data?.startsWith('stkpage:')&&typeof options.stickerTopicPreview==='function')return options.stickerTopicPreview(update);
     if (message && message.chat?.type !== 'private') return {handled:false};
     if (update?.callback_query && update.callback_query.message?.chat?.type !== 'private') return {handled:false};
+    // Old navigation messages cannot become the active screen again. Only
+    // retire the exact verified bot-owned callback, never buyer receipts.
+    const cb=update?.callback_query,cm=cb?.message;
+    if(options.dmCleanup&&cm?.chat?.type==='private'&&cm.chat.id===cb.from?.id&&
+       cm.from?.is_bot===true&&String(cm.from.username??'').toLowerCase()==='createvdobot'&&
+       /^(?:menu:|edit:|entry:|review:|preview:|video:|sticker:|pk:|sales:)/.test(cb.data??'')){
+      const current=await options.sessionStore.read(cm.chat.id);
+      if(current?.screenMessageId&&cm.message_id!==current.screenMessageId){
+        await options.api('answerCallbackQuery',{callback_query_id:cb.id});
+        await options.dmCleanup.retire(cm.chat.id,cm.message_id,'screen');
+        return {handled:true,staleButton:true};
+      }
+    }
     if(message?.chat?.type==='private' &&
        typeof message.text==='string' &&
        /^\/start(?:@[A-Za-z0-9_]+)?(?:\s|$)/.test(message.text)) {
