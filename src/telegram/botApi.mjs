@@ -136,6 +136,13 @@ export function createTelegramBotApi({token, fetchImpl=globalThis.fetch, timeout
     error.definitiveTelegramRejection=true;
     throw error;
   }
+  if(response.status===400&&method==='deleteMessage'&&Number.isSafeInteger(params.chat_id)&&params.chat_id>0){
+    let reply;try{reply=await response.json();}catch{throw Error('Telegram API request failed');}
+    const description=String(reply?.description??'').toLowerCase();
+    if(/^bad request: message to delete not found$/.test(description))throw Error('DM_MESSAGE_ALREADY_ABSENT');
+    if(/^bad request: message can.t be deleted(?: for everyone)?$/.test(description))throw Error('DM_MESSAGE_DELETE_FORBIDDEN');
+    throw Error('Telegram API request failed');
+  }
   if(response.status===400&&method==='getStickerSet'){
     let reply;try{reply=await response.json();}catch{throw Error('Telegram API request failed');}
     const description=String(reply?.description??'').toLowerCase();

@@ -1,0 +1,109 @@
+// One lifecycle for every creator navigation screen, independent of its
+// feature/session shape. Never enumerate arbitrary message IDs or payments.
+const positive=x=>Number.isSafeInteger(x)&&x>0;
+export function startInput(update){
+ const m=update?.message;
+ if(m?.chat?.type!=='private'||!positive(m.chat.id)||m.from?.id!==m.chat.id||
+   !positive(m.message_id)||m.successful_payment||!/^\/start(?:@[A-Za-z0-9_]+)?(?:\s|$)/.test(String(m.text??'').trim()))return null;
+ return {owner:m.chat.id,id:m.message_id};
+}
+export function createPostgresDmCleanupStore(pool){
+ return {
+  async rememberCommand(owner,id){
+   const r=await pool.query("INSERT INTO videobot_creator_dm_cleanup(owner_user_id,message_id,kind,status) VALUES($1,$2,'command','pending') ON CONFLICT(owner_user_id,message_id) DO UPDATE SET updated_at=NOW() WHERE videobot_creator_dm_cleanup.kind='command' RETURNING status",[owner,id]);
+   if(r.rowCount!==1)throw Error('DM_COMMAND_IDENTITY_CONFLICT');
+   return r.rows[0].status;
+  },
+  async activate(owner,id,previous){
+   const c=await pool.connect();
+   try{
+    await c.query('BEGIN');
+    await c.query('SELECT pg_advisory_xact_lock($1::bigint)',[owner]);
+    await c.query("UPDATE videobot_creator_dm_cleanup SET status='pending',next_attempt_at=NOW(),updated_at=NOW() WHERE owner_user_id=$1 AND kind='screen' AND status='current' AND message_id<>$2",[owner,id]);
+    if(positive(previous)&&previous!==id)await c.query("INSERT INTO videobot_creator_dm_cleanup(owner_user_id,message_id,kind,status) VALUES($1,$2,'screen','pending') ON CONFLICT(owner_user_id,message_id) DO NOTHING",[owner,previous]);
+    const r=await c.query("INSERT INTO videobot_creator_dm_cleanup(owner_user_id,message_id,kind,status) VALUES($1,$2,'screen','current') ON CONFLICT(owner_user_id,message_id) DO UPDATE SET status='current',attempts=0,updated_at=NOW() WHERE videobot_creator_dm_cleanup.kind='screen' RETURNING message_id",[owner,id]);
+    if(r.rowCount!==1)throw Error('DM_SCREEN_IDENTITY_CONFLICT');
+    await c.query('COMMIT');
+   }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
+  },
+  async due(owner=null,limit=5){
+   const r=await pool.query("SELECT owner_user_id,message_id,kind,attempts FROM videobot_creator_dm_cleanup WHERE status='pending' AND next_attempt_at<=NOW() AND ($1::bigint IS NULL OR owner_user_id=$1) ORDER BY CASE WHEN kind='command' THEN 0 ELSE 1 END,next_attempt_at LIMIT $2",[owner,limit]);
+   return r.rows.map(x=>({owner:Number(x.owner_user_id),id:Number(x.message_id),kind:x.kind,attempts:Number(x.attempts)}));
+  },
+  async mark(row,status){
+   await pool.query("UPDATE videobot_creator_dm_cleanup SET status=$3,attempts=attempts+1,next_attempt_at=NOW()+LEAST(300,POWER(2,LEAST(attempts,8))) * INTERVAL '1 second',updated_at=NOW() WHERE owner_user_id=$1 AND message_id=$2 AND kind=$4 AND status='pending'",[row.owner,row.id,status,row.kind]);
+  }
+ };
+}
+export function createCreatorDmCleanup({api,store,sessionStore}){
+ const busy=new Set();
+ const absent=e=>e?.message==='DM_MESSAGE_ALREADY_ABSENT';
+ const expired=e=>e?.message==='DM_MESSAGE_DELETE_FORBIDDEN';
+ async function clean(row){
+  if(!positive(row.owner)||!positive(row.id)||!['command','screen'].includes(row.kind))throw Error('DM_CLEANUP_ID_INVALID');
+  const key=row.owner+':'+row.id;
+  if(busy.has(key))return false;
+  busy.add(key);
+  try{
+   // Never delete a screen that is still the durable active session.
+   // show() runs before the caller commits the new screen ID, so the
+   // immediate replacement path explicitly excludes the new message.
+   let outcome='pending';
+   try{if(await api('deleteMessage',{chat_id:row.owner,message_id:row.id})===true)outcome='removed';}
+   catch(e){
+    if(absent(e))outcome='removed';
+    else if(expired(e)){
+     if(row.kind==='command')outcome='expired';
+     else{
+      const p={chat_id:row.owner,message_id:row.id,reply_markup:{inline_keyboard:[]}};
+      try{await api('editMessageText',{...p,text:'この操作画面は終了しました。'});outcome='retired';}
+      catch{
+       try{await api('editMessageCaption',{...p,caption:'この操作画面は終了しました。'});outcome='retired';}
+       catch{try{await api('editMessageReplyMarkup',p);outcome='retired';}catch{}}
+      }
+     }
+    }
+   }
+   await store.mark(row,outcome);
+   return outcome==='removed';
+  }finally{busy.delete(key);}
+ }
+ async function consumeCommand(update){
+  const x=startInput(update);if(!x)return false;
+  const state=await store.rememberCommand(x.owner,x.id);
+  if(state==='pending')await clean({...x,kind:'command'});
+  return true;
+ }
+ let sweepInFlight=null;
+ function sweep(owner=null){
+  if(sweepInFlight)return sweepInFlight;
+  sweepInFlight=(async()=>{
+   const rows=await store.due(owner);
+   let removed=0;
+   for(const row of rows){
+    // If the session still points at an old screen during a transition,
+    // defer background cleanup; explicit show() retirement follows its
+    // new-message receipt instead.
+    if(row.kind==='screen'&&(await sessionStore.read(row.owner))?.screenMessageId===row.id)continue;
+    if(await clean(row))removed++;
+   }
+   return {removed,attempted:rows.length};
+  })().finally(()=>{sweepInFlight=null;});
+  return sweepInFlight;
+ }
+ function wrap(transport){
+  return {async show(owner,previous,panel){
+   const before=(await sessionStore.read(owner))?.screenMessageId??null;
+   // The raw transport never owns retirement when the lifecycle is active.
+   const result=await transport.show(owner,previous,{...panel,retainPrevious:true});
+   if(!positive(result?.messageId))throw Error('DM_SCREEN_RESULT_UNKNOWN');
+   await store.activate(owner,result.messageId,positive(previous)?previous:before);
+   for(const row of await store.due(owner)){
+    if(row.kind==='screen'&&row.id===result.messageId)continue;
+    await clean(row);
+   }
+   return result;
+  }};
+ }
+ return {consumeCommand,sweep,wrap};
+}

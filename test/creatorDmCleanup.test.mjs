@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createCreatorDmCleanup,startInput} from '../src/telegram/creatorDmCleanup.mjs';
+function fixture(){
+ const records=new Map(),calls=[];let failure=false,active=101;
+ const k=(owner,id)=>owner+':'+id;
+ const store={
+  async rememberCommand(owner,id){const key=k(owner,id);if(!records.has(key))records.set(key,{owner,id,kind:'command',status:'pending'});return records.get(key).status;},
+  async activate(owner,id,previous){for(const r of records.values())if(r.owner===owner&&r.kind==='screen'&&r.status==='current'&&r.id!==id)r.status='pending';
+    if(previous&&previous!==id&&!records.has(k(owner,previous)))records.set(k(owner,previous),{owner,id:previous,kind:'screen',status:'pending'});
+    records.set(k(owner,id),{owner,id,kind:'screen',status:'current'});},
+  async due(owner){return [...records.values()].filter(r=>r.status==='pending'&&(!owner||r.owner===owner));},
+  async mark(r,status){records.get(k(r.owner,r.id)).status=status;}
+ };
+ const svc=createCreatorDmCleanup({api:async(method,p)=>{calls.push([method,p.message_id]);if(failure)throw Error('offline');return true;},store,sessionStore:{read:async()=>({screenMessageId:active})}});
+ return {svc,calls,records,fail:v=>failure=v,setActive:v=>active=v};
+}
+const command={message:{chat:{type:'private',id:42},from:{id:42},message_id:99,text:'/start ved_pk_title_r2'}};
+test('command cleanup is durable and retried independently of navigation, never deletes payment or group input',async()=>{
+ const f=fixture();f.fail(true);assert.equal(await f.svc.consumeCommand(command),true);
+ assert.equal(f.records.get('42:99').status,'pending');
+ f.fail(false);assert.equal((await f.svc.sweep()).removed,1);
+ assert.equal(f.records.get('42:99').status,'removed');
+ await f.svc.consumeCommand(command);assert.equal(f.calls.length,2);
+ assert.equal(startInput({message:{...command.message,successful_payment:{}}}),null);
+ assert.equal(startInput({message:{...command.message,chat:{type:'group',id:-42}}}),null);
+});
+test('all menu features share one active screen and retry deletion of old screen after replacement',async()=>{
+ const f=fixture();let next=102;
+ const screen=f.svc.wrap({show:async(id,previous,panel)=>{assert.equal(panel.retainPrevious,true);return {messageId:next};}});
+ await screen.show(42,101,{text:'video'});
+ f.setActive(102);next=103;f.fail(true);
+ await screen.show(42,null,{text:'sticker'});
+ assert.equal(f.records.get('42:102').status,'pending');
+ assert.equal(f.records.get('42:103').status,'current');
+ f.setActive(103);f.fail(false);await f.svc.sweep();
+ assert.equal(f.records.get('42:102').status,'removed');
+ assert.equal(f.calls.some(x=>x[1]===103),false);
+ assert.deepEqual([...f.records.values()].filter(x=>x.status==='current').map(x=>x.id),[103]);
+});

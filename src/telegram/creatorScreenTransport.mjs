@@ -83,7 +83,7 @@ export function createVideoBotScreenTransport(telegramApi) {
       });
       if(!Number.isSafeInteger(sent?.message_id)||sent.message_id<=0)
         throw new Error('WIZARD_FIELD_MEDIA_SEND_UNKNOWN');
-      if(id!==null&&id!==sent.message_id)
+      if(!panel.retainPrevious&&id!==null&&id!==sent.message_id)
         await telegramApi('deleteMessage',{chat_id:chatId,message_id:id}).catch(()=>{});
       return {messageId:sent.message_id,replaced:false,fieldMedia:true};
     }
@@ -94,13 +94,13 @@ export function createVideoBotScreenTransport(telegramApi) {
           caption:panel.text,reply_markup:panel.reply_markup,
           ...(panel.entities?{caption_entities:panel.entities}:{})
         });
-        if(id!==null && id!==panel.albumMessageId)
+        if(!panel.retainPrevious&&id!==null && id!==panel.albumMessageId)
           await telegramApi('deleteMessage',{chat_id:chatId,message_id:id}).catch(()=>{});
         return {messageId:panel.albumMessageId,replaced:id===panel.albumMessageId,album:true};
       }catch(error){
         const outcome=editOutcome(error);
         if(outcome==='already'){
-          if(id!==null && id!==panel.albumMessageId)
+          if(!panel.retainPrevious&&id!==null && id!==panel.albumMessageId)
             await telegramApi('deleteMessage',{chat_id:chatId,message_id:id}).catch(()=>{});
           return {messageId:panel.albumMessageId,replaced:id===panel.albumMessageId,album:true};
         }

@@ -132,7 +132,7 @@ export async function createCreatorPollingRuntime({
    telegramApi:api,
    handleTelegramWebhook:source.handleTelegramWebhook,
    webhookSecret:pollAdmissionSecret,
-   pool,ownerQueue
+   pool,ownerQueue,dmCleanup:source.dmCleanup
   });
   return {pool,source,api,poller,gateConnected,botToken:token,fetchSource,
    ownerJobRunner:ownerQueue?()=>ownerQueue.runOne(source.handleTelegramWebhook,pollAdmissionSecret):null,
@@ -206,6 +206,7 @@ export async function runCreatorPollingMain({
   onStatus('CREATOR_GATE_PUBLIC_RELEASE='+(rt.gateConnected?'CONNECTED':'NOT_VERIFIED'));
   let recoveryCursor=0,recoveryInFlight=null,workerError=null;
   let refundInFlight=null,nextRefundSweepAt=0;
+  let cleanupInFlight=null;
   if(rt.ownerJobRunner){
    for(let i=0;i<2;i++){
     const worker=(async()=>{
@@ -242,6 +243,11 @@ export async function runCreatorPollingMain({
        })
        .finally(()=>{refundInFlight=null;});
    }
+   if(!cleanupInFlight&&typeof rt.source?.dmCleanup?.sweep==='function'){
+     cleanupInFlight=rt.source.dmCleanup.sweep().then(r=>{
+       if(r.removed)onStatus('CREATOR_DM_CLEANUP_REMOVED='+r.removed);
+     }).catch(()=>onStatus('CREATOR_DM_CLEANUP_RETRY=YES')).finally(()=>{cleanupInFlight=null;});
+   }
    if(!recoveryInFlight){
      // Never await a slow getStickerSet inside update polling.
      // Only one bounded scan runs at a time in the SAME process.
@@ -258,6 +264,7 @@ export async function runCreatorPollingMain({
   }
   if(recoveryInFlight)await recoveryInFlight;
   if(refundInFlight)await refundInFlight;
+  if(cleanupInFlight)await cleanupInFlight;
  }finally{
   workerStop.abort();
   if(workers.length)await Promise.allSettled(workers);

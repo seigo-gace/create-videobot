@@ -12,6 +12,7 @@ import {createPostgresCreatorRefundReconciler} from '../sales/pgCreatorRefundRec
 import {createPostgresWebhookUpdateStore} from '../sales/pgWebhookUpdates.mjs';
 import {createVideoMediaProcessor} from './mediaProcessor.mjs';
 import {createVideoBotScreenTransport} from './creatorScreenTransport.mjs';
+import {createCreatorDmCleanup,createPostgresDmCleanupStore} from './creatorDmCleanup.mjs';
 import {createTelegramVideoFetcher} from './telegramFileFetch.mjs';
 import {createTelegramPrivateMediaUploader} from './privateMediaUpload.mjs';
 import {createStickerWizard} from './stickerWizard.mjs';
@@ -55,7 +56,7 @@ export function createVideoBotSourceModule({
   for(const name of ['getVerifiedVideoTopic','verifyMembership']) {
     if(typeof gateOwner[name]!=='function')throw new Error('verified GATE owner provider missing: '+name);
   }
-  const screen=screenTransport??createVideoBotScreenTransport(telegramApi);
+  const rawScreen=screenTransport??createVideoBotScreenTransport(telegramApi);
   // Host can supply existing media ports, or this narrow Bot API adapter
   // may be constructed using an injected private token plus an existing
   // verified private-storage provider. Neither case creates a storage chat.
@@ -66,6 +67,8 @@ export function createVideoBotSourceModule({
     })
   };
   const sessionStore=createPostgresCreatorSessionStore(pool);
+  const dmCleanup=createCreatorDmCleanup({api:telegramApi,store:createPostgresDmCleanupStore(pool),sessionStore});
+  const screen=dmCleanup.wrap(rawScreen);
   const listingStore=createPostgresListingStore(pool);
   const receiptStore=createPostgresPostingReceiptStore(pool);
   const videoInvoiceStore=createPostgresVideoInvoiceStore(pool);
@@ -373,7 +376,7 @@ export function createVideoBotSourceModule({
     preview:item=>stickerPreview({productId:'sp_000000000000000000000000',index:0,item})
   });
   const handleCreatorUpdate=createCreatorBotUpdateHandler({
-    api:telegramApi,sessionStore,listingStore,
+    api:telegramApi,sessionStore,listingStore,dmCleanup,
     screenTransport:screen,mediaProcessor,publishListing,
     salesProvider:unifiedStarsSales,starsLedger,termsUrl,
     stickerHandler:async update=>{
@@ -393,7 +396,7 @@ export function createVideoBotSourceModule({
   return Object.freeze({
     handleTelegramWebhook,
     // Named components for deterministic Source/isolated DB verification.
-    listingStore,sessionStore,receiptStore,videoInvoiceStore,videoInvoiceSales,starsLedger,unifiedStarsSales,creatorRefundReconciler,updateStore,
+    listingStore,sessionStore,dmCleanup,receiptStore,videoInvoiceStore,videoInvoiceSales,starsLedger,unifiedStarsSales,creatorRefundReconciler,updateStore,
     stickerInventory,stickerSalesStore,stickerPaidPhoto,stickerGifts,stickerTopicPosts,stickerTopicPublisher,stickerWizard,aggregateEditor,ensureStickerEntryPin,publishListing,handleCreatorUpdate
   });
 }

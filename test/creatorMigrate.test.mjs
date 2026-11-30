@@ -22,7 +22,7 @@ test('all current VideoBot migrations run in one locked transaction with no GATE
  assert.doesNotThrow(()=>assertCreatorSchemaApplied(result));
  assert.equal(loaded.length,CREATOR_SCHEMA_MIGRATION_COUNT);
  assert.match(loaded[0],/^001_video_post_receipts/);
- assert.match(loaded.at(-1),/^026_sticker_pack_seller_terms/);
+ assert.match(loaded.at(-1),/^027_creator_dm_cleanup/);
  assert.equal(db.calls[0],'BEGIN');
  assert.match(db.calls[1],/pg_advisory_xact_lock/);
  assert.equal(db.calls.at(-1),'COMMIT');

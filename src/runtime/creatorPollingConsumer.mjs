@@ -7,7 +7,7 @@ import {creatorOwnerUpdate} from './creatorOwnerUpdateJobs.mjs';
  * A successful handler+DB receipt precedes offset advancement.
  */
 export function createCreatorPollingConsumer({telegramApi,handleTelegramWebhook,
-  webhookSecret,pool,ownerQueue=null}={}){
+  webhookSecret,pool,ownerQueue=null,dmCleanup=null}={}){
  if(typeof telegramApi!=='function'||typeof handleTelegramWebhook!=='function'||
     typeof webhookSecret!=='string'||webhookSecret.length<20||
     typeof pool?.query!=='function')
@@ -53,6 +53,9 @@ export function createCreatorPollingConsumer({telegramApi,handleTelegramWebhook,
    if(!Number.isSafeInteger(id)||id<0)
      throw Error('CREATOR_POLL_UPDATE_ID_INVALID');
    if(last!==null&&id<=last)continue;
+   // Record and remove internal commands before admission/queue locks can
+   // delay their UI handler. This is idempotent, not a replay of navigation.
+   if(dmCleanup)await dmCleanup.consumeCommand(update);
    const buf=Buffer.from(JSON.stringify(update));
    if(buf.length>262144)throw Error('CREATOR_POLL_UPDATE_TOO_LARGE');
    if(ownerQueue&&creatorOwnerUpdate(update)!==null){
