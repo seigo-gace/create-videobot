@@ -28,10 +28,11 @@ export function createVideoBotScreenTransport(telegramApi) {
        !panel.reply_markup||!Array.isArray(panel.reply_markup.inline_keyboard))
       throw new Error('invalid shared DM screen panel');
     if(panel.entities!==undefined && (!Array.isArray(panel.entities) ||
-      panel.entities.some(e=>e?.type!=='text_link' ||
-        !Number.isSafeInteger(e.offset)||e.offset<0||
-        !Number.isSafeInteger(e.length)||e.length<1||
-        typeof e.url!=='string'||(!e.url.startsWith('https://t.me/CreateVdobot?start=ved_')&&!(e.url===panel.termsUrl&&/^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9/_-]+\.html$/.test(e.url))))))
+      panel.entities.some(e=>!Number.isSafeInteger(e?.offset)||e.offset<0||
+        !Number.isSafeInteger(e.length)||e.length<1||e.offset+e.length>panel.text.length||
+        (e.type!=='bold'&&(e.type!=='text_link'||typeof e.url!=='string'||
+          (!e.url.startsWith('https://t.me/CreateVdobot?start=ved_')&&
+           !(e.url===panel.termsUrl&&/^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9/_-]+\.html$/.test(e.url))))))))
       throw new Error('invalid creator text links');
     if(panel.replyToMessageId!==undefined)positive(panel.replyToMessageId,'PREVIEW_MESSAGE');
     // When a private three-item media group exists, attach the editable

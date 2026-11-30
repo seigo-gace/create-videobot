@@ -309,15 +309,15 @@ test('existing sales summary and history are shown through injected owner ledger
  }});
  await x.callback('menu:sales');
  assert.equal(x.states.get(33).screen,'sales');
- assert.match(x.screens.at(-1).panel.text,/累計売上：850 Stars/);
+ assert.match(x.screens.at(-1).panel.text,/総売上：⭐850/);
  await x.callback('sales:history|r1');
  assert.equal(x.states.get(33).screen,'sales_history');
- assert.match(x.screens.at(-1).panel.text,/公式決済取消：−100 Stars/);
+ assert.match(x.screens.at(-1).panel.text,/公式決済取消：−⭐70/);
  await x.callback('sales:back|r2');
  assert.equal(x.states.get(33).screen,'sales');
  await x.callback('sales:withdraw|r3');
  assert.equal(x.states.get(33).screen,'sales_withdrawal');
- assert.match(x.screens.at(-1).panel.text,/引き出しは利用できません/);
+ assert.match(x.screens.at(-1).panel.text,/引き出し処理を開始できません/);
  assert.equal(x.states.get(33).waiting,null);
  await x.callback('menu:home|r4');
  assert.equal(x.states.get(33).screen,'home');

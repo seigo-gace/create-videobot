@@ -169,3 +169,5 @@ test('unknown buyer preview edit does not duplicate messages',async()=>{
  /STICKER_PREVIEW_EDIT_RESULT_UNKNOWN/);
  assert.deepEqual(calls,['editMessageMedia']);
 });
+
+test('sales bold entities pass through and reject out-of-range spans',async()=>{const calls=[];const t=createVideoBotScreenTransport(async(method,args)=>{calls.push(args);return true;});const panel={text:'⭐ 残高：⭐7,000',entities:[{type:'bold',offset:0,length:'⭐ 残高：⭐7,000'.length}],reply_markup:{inline_keyboard:[]}};await t.show(33,101,panel);assert.deepEqual(calls[0].entities,panel.entities);await assert.rejects(()=>t.show(33,101,{...panel,entities:[{type:'bold',offset:0,length:999}]}),/invalid creator text links/);});

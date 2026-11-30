@@ -99,8 +99,8 @@ SELECT COALESCE(SUM(CASE WHEN type='sale' THEN stars ELSE 0 END),0) AS gross_sta
        COALESCE(BOOL_AND(COALESCE(fee_ok,FALSE)),TRUE) AS fees_valid
 FROM events`;
 const HISTORY_SQL=`WITH events AS (${CREATOR_STARS_EVENTS_SQL})
-SELECT source,type,stars,fee_ok FROM events
-ORDER BY happened_at DESC,event_key DESC LIMIT 10`;
+SELECT source,type,stars,fee_ok,happened_at FROM events
+ORDER BY happened_at DESC,event_key DESC LIMIT 11 OFFSET $2`;
 
 export function createPostgresUnifiedStarsSales({pool}={}){
  if(typeof pool?.query!=='function')throw Error('unified Stars accounting pool required');
@@ -120,8 +120,9 @@ export function createPostgresUnifiedStarsSales({pool}={}){
     // A creator's share is an obligation, NOT an officially transferable wallet.
     payoutReady:false};
   },
-  async getHistory(sellerId){
-   const found=rowsOf(await pool.query(HISTORY_SQL,[owner(sellerId)]));
+  async getHistory(sellerId,page=0){
+   if(!Number.isSafeInteger(page)||page<0||!Number.isSafeInteger(page*10))throw Error('invalid sales history page');
+   const found=rowsOf(await pool.query(HISTORY_SQL,[owner(sellerId),page*10]));
    return found.map(row=>{
     if(row.fee_ok!==true)throw Error('unified Stars fee agreement requires reconciliation');
     if(!['video','sticker_pack','sticker_paid_photo'].includes(row.source)||
@@ -129,7 +130,7 @@ export function createPostgresUnifiedStarsSales({pool}={}){
       throw Error('unified Stars history event invalid');
     const stars=amount(row.stars);
     if(stars<1)throw Error('unified Stars history amount invalid');
-    return {type:row.type,stars,source:row.source};
+    return {type:row.type,stars,source:row.source,...(row.happened_at===undefined?{}:{happenedAt:row.happened_at})};
    });
   }
  });

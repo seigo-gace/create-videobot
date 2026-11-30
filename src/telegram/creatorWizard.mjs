@@ -384,11 +384,13 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
       if(typeof salesProvider?.getSummary!=='function')
         throw new Error('verified sales ledger unavailable');
       const summary=await salesProvider.getSummary(ownerId);
-      if(action==='sales:history') {
+      if(['sales:history','sales:history_prev','sales:history_next'].includes(action)) {
         if(typeof salesProvider.getHistory!=='function')throw new Error('sales history unavailable');
-        const history=await salesProvider.getHistory(ownerId);
-        return persistAndRender(ownerId,old,{...old,screen:'sales_history',waiting:null},
-          rev=>salesHistoryPanel(history,rev));
+        if(action!=='sales:history'&&old.screen!=='sales_history')throw Error('SALES_SCREEN_STALE');
+        const page=action==='sales:history'?0:Math.max(0,(old.salesHistoryPage??0)+(action==='sales:history_next'?1:-1));
+        const history=await salesProvider.getHistory(ownerId,page);
+        return persistAndRender(ownerId,old,{...old,screen:'sales_history',salesHistoryPage:page,waiting:null},
+          rev=>salesHistoryPanel(history,rev,page));
       }
       if(action==='sales:withdraw') {
         // Do not enable a third-party Stars transfer based on an ordinary
