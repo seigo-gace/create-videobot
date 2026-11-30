@@ -15,7 +15,12 @@ export function createTelegramBotApi({token, fetchImpl=globalThis.fetch, timeout
  return async function telegramBotApi(method, params={}) {
   if(!METHODS.has(method)) throw new Error('Telegram method not allowed');
   if(!params || typeof params!=='object'||Array.isArray(params)) throw new Error('invalid Telegram parameters');
-  if(messageMutationApi && mutationMethods.has(method)) return messageMutationApi(method,params);
+  // RichMessage and public paid-media ACKs require the existing official
+  // Bot API representation. Select the transport BEFORE the request; never
+  // fall back to a second mutation after an uncertain result.
+  const requiresBotApi=(method==='editMessageText'&&params.rich_message!==undefined)||
+    (method==='editMessageCaption'&&Number.isSafeInteger(params.chat_id)&&params.chat_id<0);
+  if(messageMutationApi && mutationMethods.has(method)&&!requiresBotApi) return messageMutationApi(method,params);
   // Telegram sticker-file upload is multipart, while all existing methods
   // remain JSON. Keep one authenticated/sanitized transport for both.
   let body,headers;

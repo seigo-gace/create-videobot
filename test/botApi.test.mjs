@@ -173,3 +173,14 @@ test('buyer preview upload uses normal GIF media multipart, not a sticker',async
  assert.equal(calls[0].body.get('sticker_preview').type,'image/gif');
  assert.equal(JSON.parse(calls[1].body.get('media')).type,'animation');
 });
+
+test('configured MTProto preserves existing rich and public paid-media mutation contracts',async()=>{
+ const calls=[];
+ const api=createTelegramBotApi({token,messageMutationApi:async(method,params)=>{calls.push(['mtproto',method]);return true;},fetchImpl:async(url,opts)=>{calls.push(['bot',url.split('/').at(-1),JSON.parse(opts.body)]);return {status:200,json:async()=>({ok:true,result:{message_id:9}})};}});
+ const rich={chat_id:-100123,message_id:9,rich_message:{blocks:[]},reply_markup:{inline_keyboard:[]}};
+ await api('editMessageText',rich);
+ await api('editMessageCaption',{chat_id:-100123,message_id:9,caption:'unchanged layout'});
+ await api('editMessageText',{chat_id:33,message_id:8,text:'DM'});
+ await api('deleteMessage',{chat_id:33,message_id:8});
+ assert.deepEqual(calls,[['bot','editMessageText',rich],['bot','editMessageCaption',{chat_id:-100123,message_id:9,caption:'unchanged layout'}],['mtproto','editMessageText'],['mtproto','deleteMessage']]);
+});
