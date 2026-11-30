@@ -27,7 +27,8 @@ const FILES=Object.freeze([
  '024_sticker_checkout_consent.sql',
  '025_sticker_public_preview.sql',
  '026_sticker_pack_seller_terms.sql',
- '027_creator_dm_cleanup.sql'
+ '027_creator_dm_cleanup.sql',
+ '028_free_creator_publication.sql'
 ]);
 
 // Single source of truth shared by the migration runner and its consumers.

@@ -56,7 +56,8 @@ export function createVideoBotSourceModule({
   for(const name of ['getVerifiedVideoTopic','verifyMembership']) {
     if(typeof gateOwner[name]!=='function')throw new Error('verified GATE owner provider missing: '+name);
   }
-  const rawScreen=screenTransport??createVideoBotScreenTransport(telegramApi);
+  const canSetStars=async owner=>typeof gateOwner.verifyStarsPriceOwner==='function'&&await gateOwner.verifyStarsPriceOwner(owner).catch(()=>false)===true;
+   const rawScreen=screenTransport??createVideoBotScreenTransport(telegramApi);
   // Host can supply existing media ports, or this narrow Bot API adapter
   // may be constructed using an injected private token plus an existing
   // verified private-storage provider. Neither case creates a storage chat.
@@ -120,12 +121,14 @@ export function createVideoBotSourceModule({
   const mediaProcessor=createVideoMediaProcessor({
     ...ports,run:mediaRun,workRoot:mediaWorkRoot??undefined,storageApproved
   });
-  const publishListing=listing=>publishVideoListing({
+  const publishListing=async listing=>{
+     if(listing.priceStars!=null&&!(await canSetStars(Number(listing.sellerId))))throw Object.assign(Error('STARS_PRICING_OWNER_ONLY'),{code:'VIDEO_PUBLICATION_PRE_SEND_REJECTED'});
+     return publishVideoListing({
     listing,store:receiptStore,telegramApi,
     getVerifiedVideoTopic:gateOwner.getVerifiedVideoTopic,
     // Stay with invoice until native Stars locking is confirmed on an unpaid account.
-    saleMode:process.env.VIDEO_SALE_MODE==='paid_media'?'paid_media':'invoice'
-  });
+    saleMode:listing.priceStars==null?'free':process.env.VIDEO_SALE_MODE==='paid_media'?'paid_media':'invoice'
+  });};
   const stickerPublisher=async({owner,draft,onUploaded,onBeforeMutation})=>{
     if(!Number.isSafeInteger(owner)||owner<=0||!draft?.fileId||!draft?.title)
       throw new Error('STICKER_PUBLISH_INPUT_INVALID');
@@ -335,11 +338,12 @@ export function createVideoBotSourceModule({
     return {verified:true,synced,packName};
   };
   const stickerSales=createStickerSalesFlow({
-    dmCleanup,api:telegramApi,sessionStore,screenTransport:screen,
+    dmCleanup,api:telegramApi,sessionStore,screenTransport:screen,canSetStars,
     salesStore:stickerSalesStore,giftStore:stickerGifts,packInventory:stickerInventory,
     topicPublisher:stickerTopicPublisher,paidPhotoStore:stickerPaidPhoto,
     stickerShopBaseUrl,previewMedia:stickerPreview,
     publishSnapshot:async({sellerId,packName,priceStars,productId,sellerFeeAccepted})=>{
+      if(!(await canSetStars(sellerId)))throw Error('STARS_PRICING_OWNER_ONLY');
       const own=await stickerInventory.getOwnedPack(sellerId,packName);
       if(!own)throw Error('STICKER_SALE_PACK_OWNER_REQUIRED');
       const set=await telegramApi('getStickerSet',{name:packName});
@@ -357,8 +361,8 @@ export function createVideoBotSourceModule({
     beginStickerSale:stickerSales.beginSell,stickerShopBaseUrl
   });
   const packCatalog=createStickerPackCatalog({pool,inventory:stickerInventory,api:telegramApi});
-  const packApply=createStickerPackAggregate({pool,api:telegramApi,inventory:stickerInventory,salesStore:stickerSalesStore,topicPublisher:stickerTopicPublisher,publishSticker:stickerPublisher,reconcileSticker:stickerReconcile,releasePendingSticker,editPack:stickerPackEditor,gateOwner});
-  const aggregateEditor=createStickerPackEditor({dmCleanup,api:telegramApi,sessionStore,screenTransport:screen,catalog:packCatalog,apply:packApply,termsUrl,
+  const packApply=createStickerPackAggregate({pool,api:telegramApi,inventory:stickerInventory,salesStore:stickerSalesStore,topicPublisher:stickerTopicPublisher,publishSticker:stickerPublisher,reconcileSticker:stickerReconcile,releasePendingSticker,editPack:stickerPackEditor,gateOwner,canSetStars});
+  const aggregateEditor=createStickerPackEditor({dmCleanup,api:telegramApi,sessionStore,screenTransport:screen,catalog:packCatalog,apply:packApply,termsUrl,canSetStars,
     prepare:async({owner,kind,sourceFileId})=>{
       const scratch=await mkdtemp(join(tmpdir(),'cv-pack-draft-'));
       let fetched,converted;
@@ -378,7 +382,7 @@ export function createVideoBotSourceModule({
   const handleCreatorUpdate=createCreatorBotUpdateHandler({
     api:telegramApi,sessionStore,listingStore,dmCleanup,
     screenTransport:screen,mediaProcessor,publishListing,
-    salesProvider:unifiedStarsSales,starsLedger,termsUrl,
+    salesProvider:unifiedStarsSales,starsLedger,termsUrl,canSetStars,
     stickerHandler:async update=>{
       const result=await aggregateEditor.handle(update);
       if(result?.handled)return result;

@@ -145,7 +145,7 @@ export function createPostgresListingStore(pool) {
       ownerId(owner);listingId(id);revisionNumber(expectedRevision);
       if(!draft?.publishedEdit||!draft.title?.trim()||draft.title.length>128||/[\r\n]/.test(draft.title)||typeof draft.description!=='string'||draft.description.length>800||
          !Array.isArray(draft.dirtyFields)||draft.dirtyFields.some(f=>!['title','description','price'].includes(f)))throw Error('PUBLISHED_METADATA_INVALID');
-      if(!Number.isSafeInteger(draft.priceStars)||draft.priceStars<1||draft.priceStars>25000||!['preset','custom'].includes(draft.priceMode))throw Error('PUBLISHED_METADATA_INVALID');
+      if((draft.priceStars!==null&&(!Number.isSafeInteger(draft.priceStars)||draft.priceStars<1||draft.priceStars>25000))||!['preset','custom'].includes(draft.priceMode))throw Error('PUBLISHED_METADATA_INVALID');
       const r=await pool.query("UPDATE videobot_listings SET title=$4,description=$5,price_stars=$6,price_mode=$7,revision=revision+1,updated_at=NOW() WHERE seller_user_id=$1 AND listing_id=$2 AND revision=$3 AND status IN ('published','paused') RETURNING *",[owner,id,expectedRevision,draft.title,draft.description,draft.priceStars,draft.priceMode]);
       if(r?.rowCount!==1)throw Error('PUBLISHED_EDIT_STALE');
       return recordToListing(r.rows[0]);
@@ -162,7 +162,7 @@ export function createPostgresListingStore(pool) {
          receipt.paidMessageId<=0)
         throw new Error('verified publish receipt required');
       const r=await pool.query(
-        "UPDATE videobot_listings AS l SET status='published',revision=l.revision+1,updated_at=NOW() WHERE l.seller_user_id=$1 AND l.listing_id=$2 AND l.revision=$3 AND l.status IN ('draft','ready') AND l.rights_verified=TRUE AND l.adult_consent_verified=TRUE AND l.fee_terms_accepted_at IS NOT NULL AND l.creator_terms_version='1.0' AND l.creator_terms_url IS NOT NULL AND l.management_fee_bps=3000 AND l.title<>'' AND l.price_stars IS NOT NULL AND l.thumbnail_file_id IS NOT NULL AND l.sample_file_id IS NOT NULL AND l.paid_video_file_id IS NOT NULL AND EXISTS (SELECT 1 FROM videobot_post_receipts AS r WHERE r.delivery_key=$2||':'||$3::text AND r.listing_id=l.listing_id AND r.revision=$3 AND r.status='sent' AND r.free_message_ids=$4::bigint[] AND r.paid_message_id=$5) RETURNING l.*",
+        "UPDATE videobot_listings AS l SET status='published',revision=l.revision+1,updated_at=NOW() WHERE l.seller_user_id=$1 AND l.listing_id=$2 AND l.revision=$3 AND l.status IN ('draft','ready') AND l.rights_verified=TRUE AND l.adult_consent_verified=TRUE AND l.fee_terms_accepted_at IS NOT NULL AND l.creator_terms_version='1.0' AND l.creator_terms_url IS NOT NULL AND l.management_fee_bps=3000 AND l.title<>'' AND l.thumbnail_file_id IS NOT NULL AND l.sample_file_id IS NOT NULL AND l.paid_video_file_id IS NOT NULL AND EXISTS (SELECT 1 FROM videobot_post_receipts AS r WHERE r.delivery_key=$2||':'||$3::text AND r.listing_id=l.listing_id AND r.revision=$3 AND r.status='sent' AND ((r.sale_mode='free' AND l.price_stars IS NULL) OR (r.sale_mode IN ('invoice','paid_media') AND l.price_stars IS NOT NULL)) AND r.free_message_ids=$4::bigint[] AND r.paid_message_id=$5) RETURNING l.*",
         [owner,id,expectedRevision,receipt.freeMessageIds,receipt.paidMessageId]
       );
       if(r?.rowCount!==1)throw new Error('PUBLISH_RECEIPT_REQUIRES_RECONCILE');

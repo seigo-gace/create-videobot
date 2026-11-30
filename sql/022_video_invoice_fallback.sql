@@ -6,7 +6,7 @@ ALTER TABLE videobot_post_receipts
   DROP CONSTRAINT IF EXISTS videobot_post_receipts_sale_mode_check;
 ALTER TABLE videobot_post_receipts
   ADD CONSTRAINT videobot_post_receipts_sale_mode_check
-  CHECK (sale_mode IN ('paid_media','invoice'));
+  CHECK (sale_mode IN ('paid_media','invoice','free'));
 
 -- A receipt's paid_message_id stores the visible purchasable offer message.
 -- In invoice mode it is the sample video's message with inline button;

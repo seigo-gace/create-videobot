@@ -1,7 +1,7 @@
 import {managementFeeDisclosure} from '../sales/managementFee.mjs';
 // Creator's pre-sale UI states Master-adopted no-refund policy in the explicit
 // terms step. Official charge reconciliation remains in the transaction ledger.
-const videoFeeDisclosure=(stars)=>managementFeeDisclosure(stars)
+const videoFeeDisclosure=(stars)=>stars==null?'':managementFeeDisclosure(stars)
   .split('\n').filter(line=>!line.startsWith('返金が発生した場合')).join('\n');
 const ID = /^[A-Za-z0-9_-]{1,40}$/;
 const USER_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -182,7 +182,7 @@ export function creatorEditorPanel(draft, revision = 0, screen = 'editor') {
     const mark=registered?'［編集］':'［未登録］';
     const available=!draft.publishedEdit||['title','description'].includes(field);
     if(available)fields.push({field,index:rows.length,mark});
-    rows.push((available?mark:'［保持］')+' '+label+'：'+(registered?display:''));
+    rows.push((available?mark:'［保持］')+' '+label+'：'+(registered?display:field==='price'?'無料':''));
   }
   if(draft.mode==='edit'&&draft.rightsVerified&&draft.adultConsentVerified&&draft.feeTermsAccepted)
     rows.push('☑ 規約約款同意済み');
@@ -292,7 +292,7 @@ export function videoInfoPanel(listing,revision,mode='open') {
     mode==='price'?'⭐ 動画の価格・手数料':'🎬 マイ動画の詳細',
     '',
     'タイトル：'+listing.title,
-    '販売価格：'+(listing.priceStars==null?'未設定':'⭐ '+price(listing.priceStars)+' Stars'),
+    '販売価格：'+(listing.priceStars==null?'無料':'⭐ '+price(listing.priceStars)+' Stars'),
     videoFeeDisclosure(listing.priceStars)
   ];
   if(mode==='open')lines.push(
@@ -342,20 +342,20 @@ export function creatorReviewPanel(draft, revision = 0, note = '', termsUrl = ''
   if(!Number.isSafeInteger(revision)||revision<1)throw new Error('invalid review revision');
   const validTerms=typeof termsUrl==='string' &&
     /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9/_-]+\.html$/.test(termsUrl);
-  const missing=['thumbnail','sample','paidVideo','title','priceStars'].filter(k=>!draft[k]||(k==='thumbnail'&&!draft.thumbnail.secondFileId));
+  const missing=['thumbnail','sample','paidVideo','title'].filter(k=>!draft[k]||(k==='thumbnail'&&!draft.thumbnail.secondFileId));
   const agreed=draft.rightsVerified===true&&draft.adultConsentVerified===true&&
     draft.feeTermsAccepted===true&&draft.termsVersion===CREATOR_TERMS_VERSION &&
     typeof draft.termsAcceptedAt==='string'&&draft.termsUrl===termsUrl;
   const text=[
     '📋 投稿前の規約・約款確認','',
     '投稿タイトル：'+(draft.title||'未登録'),
-    '販売価格：'+(draft.priceStars==null?'未設定':draft.priceStars+' Stars'),
+    '販売価格：'+(draft.priceStars==null?'無料':draft.priceStars+' Stars'),
     videoFeeDisclosure(draft.priceStars),'',
     '・投稿者は自らの責任で作品を公開・販売し、著作権・肖像権・出演者の年齢と必要な同意を確認・保証します。',
     '・違法作品、無断撮影・転載、第三者の権利を侵害する作品の販売は禁止します。',
     '・規約違反による損害は投稿者の責任に応じて対応し、運営者の法令上の責任を免除するものではありません。',
-    '・決済はTelegram公式Starsのみ。管理費30%、投稿者の計算上の取り分70%です。',
-    '・購入者都合の通常返金はありません（法令・Telegram公式の正当な例外を除く）。',
+    draft.priceStars==null?'・無料投稿です。購入・Stars決済は発生しません。':'・決済はTelegram公式Starsのみ。管理費30%、投稿者の計算上の取り分70%です。',
+    draft.priceStars==null?'':'・購入者都合の通常返金はありません（法令・Telegram公式の正当な例外を除く）。',
     '規約バージョン：'+CREATOR_TERMS_VERSION,
     validTerms?'全文リンクから規約を確認してください。':'⚠️ 規約本文の公開先が未確認のため、同意・投稿できません。',
     agreed?'☑ 同意済み':'☐ 規約内容を確認してください。同意ボタンを押すと登録手続きが開始されます。',

@@ -46,7 +46,7 @@ function statusPanel(draft,rev,extra='',screen='editor') {
  * implemented by GateApp-Bot PR#11; VideoBot does not clone its transport.
  * sessionStore owns durable optimistic CAS, must not use GATE admin sessions.
  */
-export function createCreatorWizard({api,sessionStore,screenTransport,listingStore,mediaProcessor,publishListing,salesProvider,dmCleanup,termsUrl=process.env.CREATEVDOBOT_TERMS_URL||''}={}) {
+export function createCreatorWizard({api,sessionStore,screenTransport,listingStore,mediaProcessor,publishListing,salesProvider,dmCleanup,canSetStars=async()=>true,termsUrl=process.env.CREATEVDOBOT_TERMS_URL||''}={}) {
   if(typeof api!=='function'||typeof screenTransport?.show!=='function')
     throw new Error('trusted Telegram/screen transport unavailable');
   requireFunctions(sessionStore,['read','write','setScreen']);
@@ -66,6 +66,9 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
         pendingVideoDraft:patch.pendingVideoDraft??old.pendingVideoDraft??null
       }:{})};
     const drawn=typeof panel==='function'?panel(next.revision):panel;
+    if(next.draft&&!(await canSetStars(ownerId))){
+      if(Array.isArray(drawn.entities))drawn.entities=drawn.entities.filter(e=>!e.url?.includes('start=ved_price_'));
+    }
     // Keep the editable text screen visually attached to the owner's album preview.
     if(['editor','description'].includes(next.screen) &&
        Number.isSafeInteger(next.previewMessageId) && next.previewMessageId>0)
@@ -142,6 +145,7 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
     const registered=!!draft.paidVideo && !!draft.title;
     if(!registered)return {handled:true,staleTextLink:true};
     const isPrice=field==='price';
+    if(isPrice&&!(await canSetStars(ownerId)))return persistAndRender(ownerId,old,{...old,screen:'editor',waiting:null,field:null},rev=>statusPanel(draft,rev,'現在、Stars価格は設定できません。'));
     const patch={...old,screen:'field',field,waiting:isPrice?null:field};
     const result=await persistAndRender(ownerId,old,patch,rev=>creatorFieldPanel(draft,field,rev));
     // Telegram deep link generates a /start message; remove only that message.
@@ -164,17 +168,21 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
   }
 
   async function registerVideo(ownerId,old,draft) {
+        if(draft.priceStars!=null&&!(await canSetStars(ownerId))){
+          const free=editCreatorDraft(draft,{type:'clearPrice'});
+          return persistAndRender(ownerId,old,{...old,draft:free,screen:'review',waiting:null},rev=>reviewPanel(free,rev,'Stars価格設定は一時停止中です。無料投稿としてご確認ください。'));
+        }
 
         if(['needs_reconcile','in_progress'].includes(old.publishing))throw new Error('PUBLISH_NEEDS_RECONCILE');
         const valid=draft.mode==='create'&&!!draft.thumbnail?.secondFileId&&!!draft.sample&&!!draft.paidVideo&&
-          !!draft.title&&Number.isSafeInteger(draft.priceStars)&&
+          !!draft.title&&(draft.priceStars==null||Number.isSafeInteger(draft.priceStars)&&draft.priceStars>=1&&draft.priceStars<=25000)&&
           draft.rightsVerified===true&&draft.adultConsentVerified===true&&
           draft.feeTermsAccepted===true&&draft.termsVersion===CREATOR_TERMS_VERSION&&
            typeof draft.termsAcceptedAt==='string'&&draft.termsUrl===termsUrl&&verifiedTermsUrl;
         if(!valid)return persistAndRender(ownerId,old,{...old,draft},
           rev=>old.screen==='review'
             ?reviewPanel(draft,rev,'未登録項目と権利の確認を完了してください。')
-            :statusPanel(draft,rev,'⚠️ 本編・サムネ・サンプル・Stars価格を登録してから［登録］してください。'));
+            :statusPanel(draft,rev,'⚠️ 本編・サムネ・サンプルを登録してから［登録］してください。'));
         if(typeof publishListing!=='function' ||
           typeof listingStore?.createDraft!=='function' ||
           typeof listingStore?.updateDraft!=='function' ||
@@ -440,9 +448,10 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
           return persistAndRender(ownerId,old,{...old,draft:recovery.draft,previewMessageId:recovery.previewMessageId??old.previewMessageId,albumMessageId:recovery.previewMessageId??old.albumMessageId,waiting:null},rev=>statusPanel(recovery.draft,rev,recovery.warning||'無料サンプルを確認してから投稿してください。'));
         }
         // Publishing is impossible until a separate visible agreement step.
+        const draft=old.draft.priceStars!=null&&!(await canSetStars(ownerId))?editCreatorDraft(old.draft,{type:'clearPrice'}):old.draft;
         return persistAndRender(ownerId,old,
-          {...old,screen:'review',waiting:null},
-          rev=>reviewPanel(old.draft,rev));
+          {...old,draft,screen:'review',waiting:null},
+          rev=>reviewPanel(draft,rev));
       }
       throw new Error('UNKNOWN_CREATOR_ENTRY_ACTION');
     }
@@ -451,6 +460,8 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
       const action=validateRevision(code,old);
       const draft=old.draft;
       const value=action.slice(5);
+      if((value==='price'||value.startsWith('price:'))&&!(await canSetStars(ownerId)))
+        return persistAndRender(ownerId,old,{...old,screen:'editor',waiting:null,field:null},rev=>statusPanel(draft,rev,'現在、Stars価格は設定できません。'));
       if(draft?.publishedEdit&&!['cancel','return','save','back','title','description','clear:description'].includes(value))
         return persistAndRender(ownerId,old,{...old,screen:'editor',waiting:null,field:null},rev=>statusPanel(draft,rev,'購入済みの価格・素材は保持します。'));
       if(value==='cancel') {
@@ -557,7 +568,8 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
           return persistAndRender(ownerId,old,{...old,draft:prepared,waiting:null,screen:'editor'},
             rev=>statusPanel(prepared,rev,warning));
         }
-        const missing=['paidVideo','thumbnail','sample','title','priceStars'].filter(k=>!prepared[k]||(k==='thumbnail'&&!prepared.thumbnail.secondFileId));
+        if(prepared.priceStars!=null&&!(await canSetStars(ownerId)))prepared=editCreatorDraft(prepared,{type:'clearPrice'});
+        const missing=['paidVideo','thumbnail','sample','title'].filter(k=>!prepared[k]||(k==='thumbnail'&&!prepared.thumbnail.secondFileId));
         const note=missing.length ? warning : '本人が規約確認画面で［同意して登録する］を押すまでは公開されません。';
         return persistAndRender(ownerId,old,{...old,draft:prepared,waiting:null,screen:'review'},
           rev=>reviewPanel(prepared,rev,note));
@@ -603,7 +615,7 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
         if(draft?.mode!=='create')return persistAndRender(ownerId,old,{...old,screen:'editor',waiting:null},
           rev=>statusPanel(draft,rev,'既存動画は［変更］で保存してください。新規投稿は行っていません。'));
         if(!draft.paidVideo||!draft.title||!draft.thumbnail?.secondFileId||!draft.sample||
-           !Number.isSafeInteger(draft.priceStars)||draft.priceStars<1)
+           (draft.priceStars!=null&&(!Number.isSafeInteger(draft.priceStars)||draft.priceStars<1||draft.priceStars>25000)))
           return persistAndRender(ownerId,old,{...old,screen:'editor',waiting:null},
             rev=>statusPanel(draft,rev,'未登録項目を確認してください。登録は実行していません。'));
         const agreed={...editCreatorDraft(draft,{type:'confirmTerms'}),termsUrl};
@@ -738,6 +750,7 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
       old.waiting='paidVideo';
     }
     if(!old.waiting)return {handled:false};
+    if(old.waiting==='customPrice'&&!(await canSetStars(ownerId)))return persistAndRender(ownerId,old,{...old,screen:'editor',waiting:null,field:null},rev=>statusPanel(old.draft,rev,'現在、Stars価格は設定できません。'));
     let draft=old.draft,error=null,previewWarning='',
       previewMessageId=old.previewMessageId??null,albumMessageId=old.albumMessageId??null;
     try {

@@ -17,6 +17,7 @@ export async function publishVideoListing({
   telegramApi,
   saleMode='paid_media'
 } = {}) {
+  if(listing?.priceStars===null)saleMode='free';
   if (!listing || typeof listing.id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(listing.id) ||
       typeof listing.sellerId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(listing.sellerId) ||
       !Number.isSafeInteger(listing.revision) || listing.revision < 1 ||
@@ -62,7 +63,7 @@ export async function publishVideoListing({
     failure.code='VIDEO_PUBLICATION_PRE_SEND_REJECTED';
     throw failure;
   }
-  if(!['paid_media','invoice'].includes(saleMode))
+  if(!['paid_media','invoice','free'].includes(saleMode)||saleMode==='free'&&listing.priceStars!==null||saleMode!=='free'&&(!Number.isSafeInteger(listing.priceStars)||listing.priceStars<1||listing.priceStars>25000))
     throw new Error('VIDEO_SALE_MODE_UNVERIFIED');
   const base={chatId:topic.chatId,messageThreadId:topic.threadId};
   // Public listing captions contain only the creator's title and optional description.
@@ -125,6 +126,15 @@ export async function publishVideoListing({
           preview.some(m=>m.media_group_id!==preview[0].media_group_id))
         throw new Error('free album acknowledgment invalid: media_group_id mismatch');
       await store.recordFree(key,preview.map(m=>m.message_id));
+    }
+    if(saleMode==='free'){
+      const full=await telegramApi('sendVideo',{chat_id:topic.chatId,message_thread_id:topic.threadId,
+        video:listing.paidVideo.fileId,caption,has_spoiler:true,supports_streaming:true});
+      if(!Number.isSafeInteger(full?.message_id)||full.message_id<=0||full.chat?.id!==topic.chatId||
+        (full.message_thread_id!=null&&full.message_thread_id!==topic.threadId)||!full.video?.file_id||full.paid_media||full.reply_markup)
+        throw Error('FREE_VIDEO_ACK_UNKNOWN');
+      await store.recordPaid(key,full.message_id);
+      return {posted:true,alreadySent:false,saleMode:'free',freeMessageIds:(await store.read(key)).freeMessageIds,paidMessageId:full.message_id};
     }
     if(saleMode==='invoice') {
       const preview=(await store.read(key))?.freeMessageIds;

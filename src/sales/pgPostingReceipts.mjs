@@ -26,7 +26,7 @@ export function createPostgresPostingReceiptStore(pool) {
          key!==listingId+':'+revision)throw new Error('invalid listing/revision');
       positiveInt(revision,'revision');
       positiveInt(topicId,'verified topic id');
-      if(!['paid_media','invoice'].includes(saleMode))throw Error('invalid video sale mode');
+      if(!['paid_media','invoice','free'].includes(saleMode))throw Error('invalid video sale mode');
       const r=await pool.query(
         "INSERT INTO videobot_post_receipts (delivery_key,listing_id,revision,topic_id,sale_mode,status) VALUES ($1,$2,$3,$4,$5,'sending') ON CONFLICT (delivery_key) DO NOTHING RETURNING delivery_key",
         [key,listingId,revision,topicId,saleMode]

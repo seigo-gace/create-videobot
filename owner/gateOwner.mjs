@@ -77,6 +77,12 @@ export async function createGateOwner({telegramApi,pool,env=process.env}={}){
  };
  return Object.freeze({
    getVerifiedVideoTopic:verifyVideoTopic,
+   async verifyStarsPriceOwner(ownerId){
+     const configured=String(env.VIDEOBOT_STARS_PRICE_OWNER_ID??'');
+     if(!/^[1-9][0-9]*$/.test(configured)||String(ownerId)!==configured||!Number.isSafeInteger(Number(configured)))return false;
+     const member=await telegramApi('getChatMember',{chat_id:ROUTE.chatId,user_id:Number(configured)});
+     return member?.status==='creator'&&member?.user?.id===Number(configured);
+   },
    async getVerifiedStickerTopic(){return receipt();},
    async getVerifiedStickerEntryTopic(){return receipt();},
    async verifyMembership({sellerId,chatId}={}){

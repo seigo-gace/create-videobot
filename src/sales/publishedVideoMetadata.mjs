@@ -25,8 +25,12 @@ export function buildPublishedMetadataEdit({listing,draft,receipt,topic,bot}){
     Number(receipt.topic_id)!==Number(topic.id)||!pos(bot?.id)||bot?.is_bot!==true||
     String(bot.username).toLowerCase()!=='createvdobot')fail();
  const free=receipt.free_message_ids.map(Number),price=listing.priceStars;
- if(!pos(price)||price>25000)fail();
+ if(price!==null&&(!pos(price)||price>25000))fail();
  const common={chat_id:topic.chatId,message_id:mid};
+ if(receipt.sale_mode==='free'&&price===null&&[2,3].includes(free.length)&&!free.includes(mid)){
+  const text=caption(draft);
+  return {method:'editMessageCaption',params:{...common,caption:text},check:r=>r?.caption===text&&!!r.video&&!r.paid_media};
+ }
  if(receipt.sale_mode==='invoice'&&free.length===1&&free[0]===mid){
   // Current three-block RichMessage contract observed from the live publisher.
   // A legacy one-thumbnail collage is not silently converted to this layout.
@@ -75,7 +79,7 @@ export function createPublishedVideoMetadataStore({pool,telegramApi,getVerifiedV
    const priceChanged=draft.dirtyFields.some(x=>['price','priceStars','priceMode'].includes(x));
    const price=priceChanged?draft.priceStars:listing.priceStars;
    const priceMode=priceChanged?draft.priceMode:listing.priceMode;
-   if(!pos(price)||price>25000||!['preset','custom'].includes(priceMode))fail();
+   if((price!==null&&(!pos(price)||price>25000))||!['preset','custom'].includes(priceMode))fail();
    const next={...draft,priceStars:price,priceMode,
      dirtyFields:draft.dirtyFields.map(x=>['priceStars','priceMode'].includes(x)?'price':x)};
    // Keep all assets and the old sale identity. Validate the existing DB adapter
