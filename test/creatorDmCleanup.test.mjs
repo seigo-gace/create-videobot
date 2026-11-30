@@ -44,3 +44,16 @@ test('Telegram bot_command entities are removed without interpreting ordinary sl
  assert.deepEqual(startInput({message:{...m,text:'/help',entities:[{type:'bot_command',offset:0,length:5}]}}),{owner:42,id:99});
  assert.equal(startInput({message:{...m,text:'/example/file.txt',entities:[]}}),null);
 });
+
+test('private media preview uses a new message, never converts an old screen with expired deletion age',async()=>{
+ const f=fixture();let next=102;
+ const screen=f.svc.wrap({show:async(id,previous,panel)=>{
+  assert.equal(previous,null);
+  assert.equal(panel.editStickerSalePreview,false);
+  return {messageId:next};
+ }});
+ await screen.show(42,101,{text:'GIF preview',stickerSalePreview:{type:'animation',bytes:new Uint8Array([1])},editStickerSalePreview:true});
+ assert.equal(f.records.get('42:101').status,'removed');
+ assert.equal(f.records.get('42:102').status,'current');
+ assert.equal(f.calls.some(x=>x[1]===102),false);
+});

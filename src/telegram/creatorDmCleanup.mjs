@@ -126,7 +126,12 @@ export function createCreatorDmCleanup({api,store,sessionStore}){
    // A retired album or menu can never be resurrected by an old draft
    // reference. Unknown legacy IDs may be tried once; exact tombstones may not.
    const usable=async id=>!positive(id)||typeof store.status!=='function'||[null,'current'].includes(await store.status(owner,id));
-   const target=await usable(previous)?previous:null;
+   // Media previews are new private editor messages, not a conversion of
+   // a potentially days-old text/menu message. Telegram's deletion deadline
+   // is based on the original send date, not edit_date.
+   const freshPreview=!!(actual.stickerSalePreview||actual.mediaPreview);
+   const target=!freshPreview&&await usable(previous)?previous:null;
+   if(freshPreview)actual.editStickerSalePreview=false;
    if(!await usable(actual.albumMessageId))delete actual.albumMessageId;
    if(!await usable(actual.replyToMessageId))delete actual.replyToMessageId;
    const result=await transport.show(owner,target,actual);
