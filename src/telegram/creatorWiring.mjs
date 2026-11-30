@@ -2,7 +2,7 @@ import {createCreatorBotUpdateHandler} from './creatorBot.mjs';
 import {createCreatorWebhookAdmission} from './creatorWebhookAdmission.mjs';
 import {publishVideoListing} from './paidListingPublisher.mjs';
 import {createPostgresCreatorSessionStore} from '../sales/pgCreatorSessions.mjs';
-import {createPostgresListingStore} from '../sales/pgListings.mjs';
+import {createPublishedVideoMetadataStore} from '../sales/publishedVideoMetadata.mjs';
 import {createPostgresPostingReceiptStore} from '../sales/pgPostingReceipts.mjs';
 import {createPostgresVideoInvoiceStore} from '../sales/pgVideoInvoiceOrders.mjs';
 import {createVideoInvoiceSalesFlow} from './videoInvoiceSales.mjs';
@@ -69,7 +69,7 @@ export function createVideoBotSourceModule({
   const sessionStore=createPostgresCreatorSessionStore(pool);
   const dmCleanup=createCreatorDmCleanup({api:telegramApi,store:createPostgresDmCleanupStore(pool),sessionStore});
   const screen=dmCleanup.wrap(rawScreen);
-  const listingStore=createPostgresListingStore(pool);
+  const listingStore=createPublishedVideoMetadataStore({pool,telegramApi,getVerifiedVideoTopic:gateOwner.getVerifiedVideoTopic});
   const receiptStore=createPostgresPostingReceiptStore(pool);
   const videoInvoiceStore=createPostgresVideoInvoiceStore(pool);
   const videoInvoiceSales=createVideoInvoiceSalesFlow({api:telegramApi,store:videoInvoiceStore});

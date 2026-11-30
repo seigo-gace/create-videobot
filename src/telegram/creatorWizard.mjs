@@ -473,7 +473,9 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
         let saved;
         if(draft.publishedEdit){
           if(typeof listingStore.updatePublishedMetadata!=='function')throw Error('PUBLISHED_EDITOR_UNAVAILABLE');
-          saved=await listingStore.updatePublishedMetadata(ownerId,draft.listingId,draft.revision,draft);
+          try{saved=await listingStore.updatePublishedMetadata(ownerId,draft.listingId,draft.revision,draft);}
+          catch{return persistAndRender(ownerId,old,{...old,screen:'editor',waiting:null},
+            rev=>statusPanel(draft,rev,'⚠️ 公開投稿の変更結果を確認できません。下書きは保持しています。'));}
         }else saved=await listingStore.updateDraft(ownerId,draft.listingId,draft.revision,draft);
         const items=await listingStore.listByOwner(ownerId);
         return persistAndRender(ownerId,old,{...old,draft:null,originalDraft:null,
