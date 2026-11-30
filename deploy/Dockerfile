@@ -1,8 +1,11 @@
 FROM node:22-alpine
-RUN apk add --no-cache ffmpeg
+RUN apk add --no-cache ffmpeg libstdc++
 WORKDIR /opt/videobot
 COPY package.json ./
-RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund
+RUN apk add --no-cache --virtual .mtproto-build python3 make g++ \
+ && npm install --omit=dev --ignore-scripts --no-audit --no-fund \
+ && npm_config_nodedir=/usr/local npm rebuild better-sqlite3 --build-from-source \
+ && apk del .mtproto-build
 COPY --chown=node:node src ./src
 COPY --chown=node:node owner ./owner
 COPY --chown=node:node sql ./sql

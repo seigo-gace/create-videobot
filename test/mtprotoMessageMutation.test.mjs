@@ -6,13 +6,13 @@ const token='123:'+ 'x'.repeat(35);
 const msg=(chat=45,id=8,extra={})=>({id,chat:{id:chat},sender:{id:123},text:'actual',raw:{},...extra});
 function harness(initial=msg()){
  let current=initial;const calls=[];
- const client={getMessages:async(chat,ids)=>{calls.push(['read',chat,ids]);return [current]},getMessagesUnsafe:async(ids)=>{calls.push(['readUnsafe',ids]);return [current]},deleteMessagesById:async(...p)=>{calls.push(['delete',...p]);current=null},editMessage:async p=>{calls.push(['edit',p]);}};
+ const client={getMessages:async(chat,ids)=>{calls.push(['read',chat,ids]);return [current]},getMessagesUnsafe:async(ids)=>{calls.push(['readUnsafe',ids]);return [current]},deleteMessagesById:async(...p)=>{calls.push(['delete',...p]);current=null},editMessage:async p=>{calls.push(['edit',p]);const t=p.text??p.media?.options.caption;const rows=p.replyMarkup??[];current={...current,text:t===undefined?current.text:typeof t==='string'?t:t.text,raw:{...current.raw,replyMarkup:{_:'replyInlineMarkup',rows:rows.map(row=>({buttons:row.map(b=>b.url?{_:'keyboardButtonUrl',text:b.text,url:b.url}:{_:'keyboardButtonCallback',text:b.text,data:Buffer.from(b.data)})}))}}};}};
  const keyboard={inline:rows=>rows,url:(text,url)=>({text,url}),callback:(text,data)=>({text,data})};
  const media=Object.fromEntries(['photo','video','animation'].map(k=>[k,(file,options)=>({type:k,file,options})]));
  return {calls,client,keyboard,media,mutate:createMtprotoMessageMutation({client,botId:123,keyboard,media})};
 }
 test('only five mutation methods are routed, no HTTP fallback on failure',async()=>{
- const calls=[];const api=createTelegramBotApi({token,messageMutationApi:async(m,p)=>{calls.push(m);if(m==='deleteMessage')throw Error('unknown');return p},fetchImpl:async()=>{calls.push('http');return {ok:true,json:async()=>({ok:true,result:true})}}});
+ const calls=[];const api=createTelegramBotApi({token,messageMutationApi:async(m,p)=>{calls.push(m);if(m==='deleteMessage')throw Error('unknown');return p},fetchImpl:async()=>{calls.push('http');return {status:200,ok:true,json:async()=>({ok:true,result:true})}}});
  for(const m of ['editMessageText','editMessageCaption','editMessageMedia','editMessageReplyMarkup'])await api(m,{chat_id:45,message_id:8});
  await assert.rejects(api('deleteMessage',{chat_id:45,message_id:8}),/unknown/);
  await api('getMe');
@@ -24,10 +24,10 @@ test('deletion verifies exact peer, revocation and actual absence',async()=>{
  assert.deepEqual(h.calls,[['readUnsafe',[8]],['delete',45,[8],{revoke:true}],['readUnsafe',[8]]]);
  const wrong=harness(msg(46));await assert.rejects(wrong.mutate('deleteMessage',{chat_id:45,message_id:8}));assert.equal(wrong.calls.length,1);
 });
-test('text and markup edit preserve ID and actual readback; never claim input as actual',async()=>{
+test('text and markup edit preserve ID and verify actual readback',async()=>{
  const h=harness();
  const r=await h.mutate('editMessageText',{chat_id:45,message_id:8,text:'new',entities:[{type:'text_link',offset:0,length:3,url:'https://example.org'}],reply_markup:{inline_keyboard:[[{text:'next',callback_data:'next'}]]}});
- assert.equal(r.text,'actual');assert.equal(r.message_id,8);
+ assert.equal(r.text,'new');assert.equal(r.message_id,8);
  assert.deepEqual(h.calls[1][1].text.entities,[{_:'messageEntityTextUrl',offset:0,length:3,url:'https://example.org'}]);
  await h.mutate('editMessageReplyMarkup',{chat_id:45,message_id:8,reply_markup:{inline_keyboard:[]}});
  assert.deepEqual(h.calls.at(-2)[1].replyMarkup,[]);
@@ -35,7 +35,7 @@ test('text and markup edit preserve ID and actual readback; never claim input as
 test('caption and media return observed topic, bot, file, caption and keyboard',async()=>{
  const chat=-1001234567890;const h=harness(msg(chat,8,{raw:{media:{_:'messageMediaPhoto'},replyTo:{forumTopic:true,replyToTopId:4},replyMarkup:{_:'replyInlineMarkup',rows:[{buttons:[{_:'keyboardButtonCallback',text:'Next',data:Buffer.from('n')}]}]}},media:{type:'photo',fileId:'actualFile'}}));
  const r=await h.mutate('editMessageMedia',{chat_id:chat,message_id:8,media:{type:'photo',media:'attach://sticker_preview',caption:'new'},sticker_preview_bytes:Buffer.from([1]),reply_markup:{inline_keyboard:[]}});
- assert.deepEqual(r,{message_id:8,chat:{id:chat},from:{id:123},message_thread_id:4,reply_markup:{inline_keyboard:[[{text:'Next',callback_data:'n'}]]},caption:'actual',photo:[{file_id:'actualFile'}]});
+ assert.deepEqual(r,{message_id:8,chat:{id:chat},from:{id:123},message_thread_id:4,reply_markup:{inline_keyboard:[]},caption:'new',photo:[{file_id:'actualFile'}]});
  assert.equal(h.calls[1][1].media.options.caption,'new');
  await h.mutate('editMessageCaption',{chat_id:chat,message_id:8,caption:'changed'});
  assert.equal(h.calls.at(-2)[1].text,'changed');
@@ -51,3 +51,5 @@ test('login uses bot token, disables updates, rejects another identity and close
  await assert.rejects(openMtprotoMessageMutation({token,apiId:1,apiHash:'a'.repeat(32),storage:'separate',loadSdk}));
  assert.equal(opts.disableUpdates,true);assert.deepEqual(login,{botToken:token});assert.equal(closed,1);
 });
+
+test('stale server readback after write is an unknown result, never reported as success',async()=>{const h=harness();h.client.editMessage=async()=>{};await assert.rejects(h.mutate('editMessageText',{chat_id:45,message_id:8,text:'new'}),/MTProto message mutation failed/);});

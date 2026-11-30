@@ -6,6 +6,8 @@ import {pathToFileURL} from 'node:url';
 import pg from 'pg';
 import {readPrivateToken} from './config.mjs';
 import {createTelegramBotApi} from '../telegram/botApi.mjs';
+import {openMtprotoMessageMutation} from '../telegram/mtprotoMessageMutation.mjs';
+import {mkdirSync,lstatSync} from 'node:fs';
 import {clearCreatorCommandMenu} from '../telegram/commandMenuCleanup.mjs';
 import {verifyCreateVdoBot} from '../telegram/identityCheck.mjs';
 import {createTelegramVideoFetcher} from '../telegram/telegramFileFetch.mjs';
@@ -52,7 +54,7 @@ export async function createCreatorPollingRuntime({
  importOwner=specifier=>import(specifier),
  createSource=createVideoBotSourceModule,
  applySchema=applyCreatorSchema,
- fetchImpl=globalThis.fetch
+ fetchImpl=globalThis.fetch,openMutation=openMtprotoMessageMutation
 }={}){
  mode(env);
  const token=readSecret(env.VIDEOBOT_TELEGRAM_TOKEN_FILE);
@@ -75,7 +77,7 @@ export async function createCreatorPollingRuntime({
  const pool=new poolCtor({connectionString:dburl,max:3,
   connectionTimeoutMillis:5000,idleTimeoutMillis:30000});
  const outbound=createCreatorTelegramFetch(fetchImpl);
- let api,source,poller;
+ let api,source,poller,mutation;
  try{
   const scratch=env.VIDEOBOT_VIDEO_WORK_ROOT??null;
   if(scratch!==null && scratch!=='/var/lib/videobot/media-work')
@@ -90,6 +92,20 @@ export async function createCreatorPollingRuntime({
   const baseUrl=localApi??'https://api.telegram.org';
   api=createTelegramBotApi({token,fetchImpl:outbound.fetch,timeoutMs:25000,baseUrl});
   await verifyCreateVdoBot({api,checkProfile:false});
+  // Explicit private configuration enables only the five mutation methods.
+  // No configuration means the existing production Bot API is unchanged.
+  if(env.VIDEOBOT_MTPROTO_CONFIG_FILE!==undefined){
+   if(!scratch)throw Error('CREATOR_MTPROTO_PRIVATE_STORAGE_REQUIRED');
+   let config;
+   try{config=JSON.parse(readSecret(env.VIDEOBOT_MTPROTO_CONFIG_FILE));}catch{throw Error('CREATOR_MTPROTO_CONFIG_INVALID');}
+   if(!config||Object.keys(config).sort().join(',')!=='apiHash,apiId')throw Error('CREATOR_MTPROTO_CONFIG_INVALID');
+   const dir=scratch+'/mtproto-mutation';
+   mkdirSync(dir,{recursive:true,mode:0o700});
+   const st=lstatSync(dir);
+   if(!st.isDirectory()||(st.mode&0o077)!==0)throw Error('CREATOR_MTPROTO_PRIVATE_STORAGE_REQUIRED');
+   mutation=await openMutation({token,apiId:config.apiId,apiHash:config.apiHash,storage:dir+'/session.sqlite'});
+   api=createTelegramBotApi({token,fetchImpl:outbound.fetch,timeoutMs:25000,baseUrl,messageMutationApi:mutation.mutate});
+  }
   // Clear legacy BotFather command lists without changing internal deep-links.
   // API/readback failures are explicit so the menu is never reported cleared.
   await clearCreatorCommandMenu(api);
@@ -137,8 +153,8 @@ export async function createCreatorPollingRuntime({
   });
   return {pool,source,api,poller,gateConnected,botToken:token,fetchSource,
    ownerJobRunner:ownerQueue?()=>ownerQueue.runOne(source.handleTelegramWebhook,pollAdmissionSecret):null,
-   async close(){await outbound.close();await pool.end();}};
- }catch(err){await outbound.close();await pool.end();throw err;}
+   async close(){try{await mutation?.close();}finally{try{await outbound.close();}finally{await pool.end();}}}};
+ }catch(err){try{await mutation?.close();}finally{try{await outbound.close();}finally{await pool.end();}}throw err;}
 }
 // Bounded, read-only registration reconciliation runs inside the ONE
 // existing polling process. It never replays Telegram pack mutations.

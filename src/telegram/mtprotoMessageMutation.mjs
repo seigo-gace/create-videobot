@@ -117,7 +117,14 @@ export function createMtprotoMessageMutation({client,botId,keyboard,media,parseH
    await client.editMessage(opts);
    const verified=await read(chat,id);
    if(!verified||verified.sender?.id!==botId)throw failure();
-   return resultOf(verified,method!=='editMessageText'&&!!verified.raw?.media);
+   const actual=resultOf(verified,method!=='editMessageText'&&!!verified.raw?.media);
+   const expected=opts.text??opts.media?.caption;
+   if(expected!==undefined && verified.text!==(typeof expected==='string'?expected:expected.text))throw failure();
+   const expectedRows=p.reply_markup?.inline_keyboard??[];
+   const actualRows=actual.reply_markup?.inline_keyboard??[];
+   if(JSON.stringify(expectedRows.map(row=>row.map(b=>[b.text,b.url??null,b.callback_data??null])))!==JSON.stringify(actualRows.map(row=>row.map(b=>[b.text,b.url??null,b.callback_data??null]))))throw failure();
+   if(method==='editMessageMedia'&&(!actual[p.media.type]||(p.media.has_spoiler!==undefined&&Boolean(verified.media?.hasSpoiler)!==p.media.has_spoiler)))throw failure();
+   return actual;
   }catch(e){
    const code=rpcCode(e);
    if(code==='MESSAGE_NOT_MODIFIED'){
@@ -140,6 +147,6 @@ export async function openMtprotoMessageMutation({token,apiId,apiHash,storage,lo
   client=new sdk.TelegramClient({apiId,apiHash,storage,disableUpdates:true,logLevel:0});
   const self=await client.start({botToken:token});
   if(self?.isBot!==true||self.id!==Number(token.split(':')[0])||self.username?.toLowerCase()!=='createvdobot')throw failure();
-  return {mutate:createMtprotoMessageMutation({client,botId:self.id,keyboard:sdk.BotKeyboard,media:sdk.InputMedia,parseHtml}),close:()=>client.destroy()};
+  return {mutate:createMtprotoMessageMutation({client,botId:self.id,keyboard:sdk.BotKeyboard,media:sdk.InputMedia,parseHtml:parseHtml??sdk.thtml}),close:()=>client.destroy()};
  }catch{try{await client?.destroy()}catch{}throw failure()}
 }
