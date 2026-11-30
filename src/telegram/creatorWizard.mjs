@@ -68,6 +68,7 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
     const drawn=typeof panel==='function'?panel(next.revision):panel;
     if(next.draft&&!(await canSetStars(ownerId))){
       if(Array.isArray(drawn.entities))drawn.entities=drawn.entities.filter(e=>!e.url?.includes('start=ved_price_'));
+      if(typeof drawn.text==='string')drawn.text=drawn.text.replace('［編集］ 価格：','［停止］ 価格：').replace('［未登録］ 価格：','［停止中］ 価格：');
     }
     // Keep the editable text screen visually attached to the owner's album preview.
     if(['editor','description'].includes(next.screen) &&
@@ -460,7 +461,7 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
       const action=validateRevision(code,old);
       const draft=old.draft;
       const value=action.slice(5);
-      if((value==='price'||value.startsWith('price:'))&&!(await canSetStars(ownerId)))
+      if((value==='price'||value.startsWith('price:')||value==='clear:price')&&!(await canSetStars(ownerId)))
         return persistAndRender(ownerId,old,{...old,screen:'editor',waiting:null,field:null},rev=>statusPanel(draft,rev,'現在、Stars価格は設定できません。'));
       if(draft?.publishedEdit&&!['cancel','return','save','back','title','description','clear:description'].includes(value))
         return persistAndRender(ownerId,old,{...old,screen:'editor',waiting:null,field:null},rev=>statusPanel(draft,rev,'購入済みの価格・素材は保持します。'));
@@ -478,6 +479,8 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
           rev=>myVideosPanel({sellerId:String(ownerId),listings:items,page:0,revision:rev}));
       }
       if(value==='save' && draft?.mode==='edit' && draft.listingId) {
+        if(!(await canSetStars(ownerId))&&draft.priceStars!==old.originalDraft?.priceStars)
+          return persistAndRender(ownerId,old,{...old,screen:'editor',waiting:null},rev=>statusPanel(draft,rev,'Stars価格の変更は一時停止中です。'));
         if(!draft.publishedEdit&&typeof listingStore.updateDraft!=='function')throw Error('LISTING_UPDATE_UNAVAILABLE');
         if(!draft.title || !draft.paidVideo)throw Error('INCOMPLETE_VIDEO_EDIT');
         if(['needs_reconcile','in_progress'].includes(old.publishing))

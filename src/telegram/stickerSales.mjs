@@ -331,7 +331,7 @@ export function createStickerSalesFlow({api,sessionStore,screenTransport,salesSt
  async function openOffer(userId,productId){
    if(!validId(productId))return {handled:true,invalidProduct:true};
    const product=await salesStore.getPublished(productId);
-   if(!product||(!nativePreview&&product.status!=='published'))
+   if(!product||product.price_stars===null||(!nativePreview&&product.status!=='published'))
      return {handled:true,unavailable:true};
    const old=await sessionStore.read(userId);
    if(old?.stickerPending||old?.stickerEditPending)return {handled:true,locked:true};

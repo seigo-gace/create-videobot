@@ -4,12 +4,12 @@ import {createStickerPackEditor,PACK_SELLER_TERMS_VERSION} from '../src/telegram
 import {PRICE_PRESETS} from '../src/telegram/creatorUi.mjs';
 
 const owner=42,termsUrl='https://example.test/terms.html';
-function fixture({fail=false,dmCleanup,events=[]}={}){
+function fixture({fail=false,dmCleanup,events=[],canSetStars}={}){
  let state=null,panel=null,seq=100,applyCalls=[],prepared=0,apiCalls=[],rows={regular:[{packName:'demo_by_CreateVdobot',title:'既存パック',count:2,price:50,saleStatus:'published'}],custom_emoji:[]};
  const owned={kind:'regular',packName:'demo_by_CreateVdobot',title:'既存パック',baseTitle:'既存パック',description:'説明',price:50,accepted:true,termsVersion:PACK_SELLER_TERMS_VERSION,termsUrl,termsAcceptedAt:'2026-11-30T00:00:00Z',saleStatus:'published',items:[{file_id:'asset1',file_unique_id:'u1',emoji:'😀',existing:true},{file_id:'asset2',file_unique_id:'u2',emoji:'😢',existing:true}]};
  const clone=x=>structuredClone(x);
  const store={read:async()=>clone(state),write:async(id,rev,next)=>{assert.equal(id,owner);assert.equal(rev,state?.revision??0);assert.equal(next.revision,rev+1);state=clone(next);events.push('persist');},setScreen:async(id,rev,messageId)=>{assert.equal(rev,state.revision);state.screenMessageId=messageId;}};
- const editor=createStickerPackEditor({dmCleanup,api:async(method,params)=>{apiCalls.push({method,params});return true;},sessionStore:store,screenTransport:{show:async(id,prev,p)=>{events.push('render');panel=p;return {messageId:prev??++seq};}},
+ const editor=createStickerPackEditor({canSetStars,dmCleanup,api:async(method,params)=>{apiCalls.push({method,params});return true;},sessionStore:store,screenTransport:{show:async(id,prev,p)=>{events.push('render');panel=p;return {messageId:prev??++seq};}},
   catalog:{list:async(id,kind)=>clone(rows[kind]),open:async(id,name)=>name===owned.packName?clone(owned):null},
   prepare:async({owner,kind,sourceFileId})=>({owner,sourceFileId,file_id:'converted_'+(++prepared),file_unique_id:'new_'+prepared,format:'static'}),
   preview:async item=>({type:'photo',bytes:new Uint8Array([Number(item.file_id.at(-1))||1])}),termsUrl,
@@ -119,4 +119,11 @@ test('accepted pack editor input is durably persisted and consumed before visibl
  await f.msg({text:'101'});
  assert.deepEqual(events,['persist','retire','render']);
  assert.equal(f.state.packEditor.draft.price,101);
+});
+
+for(const kind of ['regular','custom_emoji'])test('non-owner free '+kind+' registration and forged price denial',async()=>{
+ const f=fixture({canSetStars:async()=>false});await f.msg({text:'/start sticker'});if(kind==='custom_emoji')await f.tap('kind_custom_emoji');await f.tap('new');await f.msg({text:'無料パック'});
+ assert.ok(!f.panel.entities?.some(e=>e.url.includes('ved_pk_price_')));
+ await f.editor.handle({callback_query:{id:'forged',from:{id:owner},message:{chat:{id:owner,type:'private'},message_id:f.state.screenMessageId},data:'pk:price_50|r'+f.state.revision}});
+ assert.equal(f.state.packEditor.draft.price,null);await f.tap('add');await f.media('raw1');await f.tap('add_done');await f.tap('save');assert.match(f.panel.text,/無料/);await f.tap('agree');assert.equal(f.applyCalls.length,1);assert.equal(f.applyCalls[0].draft.price,null);assert.equal(f.applyCalls[0].draft.kind,kind);
 });

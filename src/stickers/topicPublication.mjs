@@ -29,7 +29,7 @@ function catalogText({product,description=''}={}){
  if(typeof description!=='string'||description.length>400)throw Error('STICKER_CATALOG_DESCRIPTION_INVALID');
  const items=typeof product.items==='string'?JSON.parse(product.items):product.items;
  if(!Array.isArray(items)||items.length<1||items.length>200)throw Error('STICKER_CATALOG_ITEMS_INVALID');
- return '🎨 '+product.title+'\n⭐ '+Number(product.price_stars)+' Stars · '+items.length+'個'+
+ return '🎨 '+product.title+'\n'+(product.price_stars===null?'無料':'⭐ '+Number(product.price_stars)+' Stars')+' · '+items.length+'個'+
    (description?'\n'+description:'');
 }
 function previewCaption(product,index,description=''){
@@ -69,6 +69,7 @@ export function publicStickerText({product,description=''}={}){
  validProduct(product);
  if(typeof description!=='string'||description.length>400||/[\0]/.test(description))
    throw Error('STICKER_TOPIC_DESCRIPTION_INVALID');
+ if(product.price_stars===null)return '🎨 '+product.title+'\n無料'+(description?'\n\n'+description:'');
  return '🎨 '+product.title+'\n⭐ '+Number(product.price_stars)+' Stars\n'+
    '公開パックは購入者限定にできません。購入前に条件を確認してください。'+
    (description?'\n\n'+description:'');

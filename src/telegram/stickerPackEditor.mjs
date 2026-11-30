@@ -54,7 +54,7 @@ export function stickerPackPanel(state,revision,{termsUrl=''}={}){
    field(r.title,'','open_'+i,true);
    // The list uses title only, not the editor field's colon separator.
    lines[lines.length-1]='［編集］ '+r.title;
-   line('　'+(r.count===null?'収録数確認不可':r.count+'個')+'｜'+(r.saleStatus==='published'?'販売中：'+r.price+' ⭐':r.saleStatus==='unknown'?'投稿結果未確認':r.saleStatus==='paused'?'販売停止':'未投稿'));
+   line('　'+(r.count===null?'収録数確認不可':r.count+'個')+'｜'+(r.saleStatus==='published'?(r.price==null?'無料公開中':'販売中：'+r.price+' ⭐'):r.saleStatus==='unknown'?'投稿結果未確認':r.saleStatus==='paused'?'販売停止':'未投稿'));
   }
   keys.push([btn((p.kind==='regular'?'✓ ':'')+'🎨 ステッカー','kind_regular'),btn((p.kind==='custom_emoji'?'✓ ':'')+'😀 絵文字','kind_custom_emoji')],
     [btn('🔙 戻る','home'),btn('🆕 新規パック作成','new')]);
@@ -121,7 +121,7 @@ export function stickerPackPanel(state,revision,{termsUrl=''}={}){
   line(d.price==null?'・無料公開です。Stars決済は発生しません。':'・Telegram公式Starsで販売し、売上の30%を運営管理費とします。');
   line('・Telegramの仕様上、登録パックの第三者への共有を完全には制限できません。');
   line('・パックの変更や販売停止後も、既存購入者の購入済み素材の取得権利を維持します。');
-  line('・通常の自己都合返金はありません（法令・Telegram公式の正当な例外を除く）。');
+  if(d.price!=null)line('・通常の自己都合返金はありません（法令・Telegram公式の正当な例外を除く）。');
   if(isLink(termsUrl)){entities.push({type:'text_link',offset:lines.reduce((n,s)=>n+s.length+1,0),length:'［規約・約款全文］'.length,url:termsUrl});line('［規約・約款全文］');keys.push([btn('✅ 同意して登録する','agree')]);}
   else line('⚠️ 規約全文を確認できないため、登録を開始できません。');
   keys.push([btn('🔙 戻る','editor'),btn('❌ キャンセル','cancel')]);break;

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCreatorWizard } from '../src/telegram/creatorWizard.mjs';
 
-function setup({listingStoreOverride={},publishListing,salesProvider,mediaProcessorOverride={},dmCleanup,events=[],termsUrl='https://example.test/createvdobot-terms.html'}={}){
+function setup({canSetStars,listingStoreOverride={},publishListing,salesProvider,mediaProcessorOverride={},dmCleanup,events=[],termsUrl='https://example.test/createvdobot-terms.html'}={}){
   const states=new Map(),calls=[],screens=[];
   const sessionStore={
     async read(id){return states.get(id)??null;},
@@ -43,7 +43,7 @@ function setup({listingStoreOverride={},publishListing,salesProvider,mediaProces
       return {thumbnail:{fileId:'photo_auto_1',secondFileId:'photo_auto_2'},sample:{fileId:'sample_auto_1',durationSeconds:30}};
     }
   };
-  const handler=createCreatorWizard({api,sessionStore,screenTransport,listingStore:{...store,...listingStoreOverride},mediaProcessor:{...mediaProcessor,...mediaProcessorOverride},publishListing,salesProvider,termsUrl,dmCleanup});
+  const handler=createCreatorWizard({api,sessionStore,screenTransport,listingStore:{...store,...listingStoreOverride},mediaProcessor:{...mediaProcessor,...mediaProcessorOverride},publishListing,salesProvider,termsUrl,dmCleanup,canSetStars});
   const callback=(action,id=101,from=33)=>handler.handle({
     callback_query:{id:'cq_'+action,from:{id:from},data:action,
       message:{chat:{id:33,type:'private'},message_id:id}}
@@ -1037,4 +1037,13 @@ test('accepted video editor input is durably persisted and removed before visibl
  await x.send({text:'Edited'},301);
  assert.equal(x.states.get(33).draft.title,'Edited');
  assert.deepEqual(events,['persist','retire:301','render']);
+});
+
+test('non-owner cannot price a video but can complete free publication',async()=>{
+ const published=[],saved=[],x=setup({canSetStars:async()=>false,listingStoreOverride:{async createDraft(owner,id,draft){saved.push(draft);return {id,revision:1,sellerId:String(owner),...draft};},async markPublished(){return {status:'published'};}},publishListing:async data=>{published.push(data);return {posted:true,freeMessageIds:[101,102,103],paidMessageId:104,saleMode:'free'};}});
+ await x.callback('menu:listing');await x.send({video:{file_id:'main001'},caption:'無料動画'});await x.callback('entry:skip|r'+x.states.get(33).revision);
+ assert.ok(!x.screens.at(-1).panel.entities?.some(e=>e.url.includes('ved_price_')));
+ await x.callback('edit:price:300|r'+x.states.get(33).revision);assert.equal(x.states.get(33).draft.priceStars,null);
+ await x.callback('entry:register|r'+x.states.get(33).revision);assert.match(x.screens.at(-1).panel.text,/無料/);
+ await x.callback('review:agree|r'+x.states.get(33).revision);assert.equal(saved.length,1);assert.equal(saved[0].priceStars,null);assert.equal(published.length,1);assert.equal(published[0].priceStars,null);
 });
