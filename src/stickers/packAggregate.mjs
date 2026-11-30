@@ -7,6 +7,7 @@ const signature=rows=>JSON.stringify(rows.map(x=>[x.file_unique_id,x.emoji,x.for
 const refusal=userMessage=>Object.assign(Error('PACK_AGGREGATE_PREFLIGHT_REFUSED'),{beforeMutation:true,userMessage});
 const nonempty=x=>typeof x==='string'&&x.length>0;
 const desc=(p,receipt)=>{
+ if(!p)return '';
  const n=itemsOf(p)?.length??0;
  const first='🎨 '+p.title+'\nプレビュー：1 / '+n+'\n販売価格：'+Number(p.price_stars)+' ⭐';
  const legacy='🎨 '+p.title+'\n⭐ '+Number(p.price_stars)+' Stars · '+n+'個';
@@ -96,7 +97,6 @@ export function createStickerPackAggregate({pool,api,inventory,salesStore,topicP
    if(p.mode==='delete'){
     steps.push({type:'fence',deletePack:true},{type:'delete_post'},{type:'delete_pack'});
    }else{
-    if(await gateOwner.verifyStickerReview({sellerId:String(owner),productId})!==true)throw refusal('公開の確認条件を満たしていません。');
     const removed=(draft.baseItems??[]).filter(x=>!draft.items.some(y=>y.existing&&y.file_unique_id===x.file_unique_id));
     if(removed.length)steps.push({type:'fence'});
     // Avoid exceeding Telegram's pack limit while replacing an entire pack.
@@ -176,7 +176,7 @@ export function createStickerPackAggregate({pool,api,inventory,salesStore,topicP
     const same=previous&&Number(previous.price_stars)===draft.price&&previous.title===draft.title&&
       itemsOf(previous)?.length===set.stickers.length&&itemsOf(previous).every((x,i)=>x.file_unique_id===set.stickers[i].file_unique_id);
     if(same&&draft.postStatus==='sent'&&previous.status==='published'){
-     const r=await topicPublisher.edit({sellerId:owner,productId:old,description:draft.description??''});
+     const r=await topicPublisher.edit({sellerId:owner,productId:old,description:draft.description??'',retryKnownTarget:true});
      if(r?.verified!==true)throw Error('PACK_AGGREGATE_POST_EDIT_UNKNOWN');
     }else{
      const revision=!!(old&&draft.postStatus==='sent');

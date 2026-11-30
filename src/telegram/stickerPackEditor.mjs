@@ -124,7 +124,7 @@ export function stickerPackPanel(state,revision,{termsUrl=''}={}){
  default:throw Error('PACK_EDITOR_VIEW_INVALID');
  }
  if(p.error){line('');line('⚠️ '+p.error);}
- return {text:lines.join('\n'),...(entities.length?{entities}:{}),reply_markup:{inline_keyboard:keys},...(item?{item}: {})};
+ return {text:lines.join('\n'),...(entities.length?{entities}:{}),...(p.view==='terms'&&isLink(termsUrl)?{termsUrl}:{}),reply_markup:{inline_keyboard:keys},...(item?{item}: {})};
 }
 
 export function createStickerPackEditor({api,sessionStore,screenTransport,catalog,prepare,preview,apply,termsUrl=''}={}){
@@ -249,9 +249,9 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
   if(p.pending)return {handled:true,locked:true};
   const change=async patch=>{
    // Input message deletion is best-effort, not a reason to repeat conversion.
-   let error=patch.error??'';
-   try{await api('deleteMessage',{chat_id:id,message_id:m.message_id});}catch{error=[error,'入力メッセージを自動削除できませんでした。'].filter(Boolean).join(' ');}
-   return write(id,old,{error,...patch,...(error?{error}:{})});
+   const result=await write(id,old,{error:'',...patch});
+   if(!patch.error)try{await api('deleteMessage',{chat_id:id,message_id:m.message_id});}catch{/* preserve input if deletion is unavailable */}
+   return result;
   };
   const val=m.text?.trim();
   if(p.view==='name'||p.view==='title'){

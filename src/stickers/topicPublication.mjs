@@ -190,9 +190,9 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
      throw e;
    }
  }
- async function edit({sellerId,productId,description}={}){
+ async function edit({sellerId,productId,description,retryKnownTarget=false}={}){
    const current=await receiptStore.getOwned(productId,sellerId);
-   if(current?.status!=='sent'||!Number.isSafeInteger(Number(current.telegram_message_id)))
+   if((current?.status!=='sent'&&!(native&&retryKnownTarget&&current?.status==='needs_reconcile'))||!Number.isSafeInteger(Number(current.telegram_message_id)))
      throw Error('STICKER_TOPIC_NOT_EDITABLE');
    const product=await salesStore.getPublished(productId);
    if(!product||String(product.seller_user_id)!==String(sellerId))
@@ -213,7 +213,8 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
        const clean=await telegramApi('editMessageReplyMarkup',target);
        if(!clean)throw Error('STICKER_TOPIC_BUTTON_REMOVE_NOT_CONFIRMED');
      }
-     await receiptStore.edited(productId,sellerId,text);
+     if(retryKnownTarget&&native)await receiptStore.confirmVersion({productId,sellerId,messageId:Number(current.telegram_message_id),text});
+     else await receiptStore.edited(productId,sellerId,text);
      return {verified:true};
    }catch{
      await receiptStore.unknown(productId,sellerId).catch(()=>{});
@@ -291,5 +292,21 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
      throw Error('STICKER_TOPIC_DELETE_RESULT_UNKNOWN');
    }
  }
- return Object.freeze({publish,edit,remove,handlePreview,migratePublished});
+ async function replaceVersion({sellerId,oldProductId,productId,description=''}={}){
+   if(!native)throw Error('STICKER_TOPIC_NATIVE_PREVIEW_REQUIRED');
+   const product=await salesStore.getPublished(productId);
+   if(!product||String(product.seller_user_id)!==String(sellerId))throw Error('STICKER_TOPIC_PRODUCT_OWNER_MISMATCH');
+   const topic=topicGuard(await getVerifiedStickerTopic({sellerId,productId,purpose:'sticker'}));
+   if(await verifyMembership({sellerId:String(sellerId),chatId:topic.chatId})!==true||
+      await verifyRelease({purpose:'sticker',chatId:topic.chatId,threadId:topic.threadId})!==true)throw Error('STICKER_TOPIC_VERSION_AUTHORITY_MISSING');
+   const bot=await identity();await assertOwnPostingAccess({topic,botId:bot.id});
+   const text=previewCaption(product,0,description);
+   await mediaFor(product,0);
+   const receipt=await receiptStore.rebindVersion({sellerId,oldProductId,productId,topic,text});
+   if(await verifyReview({sellerId:String(sellerId),productId})!==true)throw Error('STICKER_TOPIC_REVIEW_UNVERIFIED');
+   await renderExisting(product,receipt,0,description);
+   await receiptStore.confirmVersion({productId,sellerId,messageId:Number(receipt.telegram_message_id),text});
+   return {verified:true,messageId:Number(receipt.telegram_message_id)};
+ }
+ return Object.freeze({publish,edit,remove,handlePreview,migratePublished,replaceVersion,getReceipt:({sellerId,productId})=>receiptStore.getOwned(productId,sellerId)});
 }

@@ -127,7 +127,7 @@ export function createPostgresStickerInventory(pool){
         const p=await client.query(
           "INSERT INTO videobot_sticker_packs"+
           " (pack_name,owner_user_id,kind,title,format,is_default,status,telegram_verified_at)"+
-          " VALUES ($1,$2,$3,$4,$5,$6,'active',NOW())"+
+          " VALUES ($1,$2,$3,$4,$5,($6::boolean AND NOT EXISTS (SELECT 1 FROM videobot_sticker_packs WHERE owner_user_id=$2 AND kind=$3 AND is_default AND status='active')),'active',NOW())"+
           " ON CONFLICT(pack_name) DO UPDATE SET title=EXCLUDED.title,"+
           " telegram_verified_at=NOW(),status='active'"+
           " WHERE videobot_sticker_packs.owner_user_id=EXCLUDED.owner_user_id"+
@@ -225,6 +225,15 @@ export function createPostgresStickerInventory(pool){
         if(!committed)await client.query('ROLLBACK').catch(()=>{});
         throw error;
       }finally{client.release();}
+    },
+    async archiveOwned(ownerId,packName){
+      const q=await pool.query("UPDATE videobot_sticker_packs SET status='archived',is_default=false,updated_at=NOW() WHERE owner_user_id=$1 AND pack_name=$2 AND status IN ('active','archived') RETURNING pack_name",[owner(ownerId),requiredText(packName,'PACK_NAME',64)]);
+      if(q.rowCount!==1)throw Error('STICKER_PACK_ARCHIVE_OWNER_MISMATCH');
+      return {archived:true};
+    },
+    async isArchived(ownerId,packName){
+      const q=await pool.query("SELECT 1 FROM videobot_sticker_packs WHERE owner_user_id=$1 AND pack_name=$2 AND status='archived'",[owner(ownerId),requiredText(packName,'PACK_NAME',64)]);
+      return q.rowCount===1;
     },
     async listPacks(ownerId,{limit=10,offset=0,packKind=null}={}){
       if(!Number.isSafeInteger(limit)||limit<1||limit>10||

@@ -15,6 +15,8 @@ import {createVideoBotScreenTransport} from './creatorScreenTransport.mjs';
 import {createTelegramVideoFetcher} from './telegramFileFetch.mjs';
 import {createTelegramPrivateMediaUploader} from './privateMediaUpload.mjs';
 import {createStickerWizard} from './stickerWizard.mjs';
+import {createStickerPackEditor} from './stickerPackEditor.mjs';
+import {createStickerPackCatalog,createStickerPackAggregate} from '../stickers/packAggregate.mjs';
 import {convertStickerMedia} from '../stickers/mediaConverter.mjs';
 import {registerStickerAsset,reconcileStickerRegistration,createStickerSetShortName} from '../stickers/packRegistration.mjs';
 import {createPostgresStickerInventory} from '../stickers/pgStickerInventory.mjs';
@@ -127,11 +129,15 @@ export function createVideoBotSourceModule({
     const scratch=await mkdtemp(join(tmpdir(),'cv-sticker-fetch-'));
     let fetched=null,converted=null;
     try {
-      fetched=await ports.fetchSource(draft.fileId,scratch);
-      converted=await convertStickerMedia({
-        sourcePath:fetched.path,
-        kind:draft.kind==='custom_emoji'?'emoji':'sticker'
-      });
+      const prepared=draft.prepared??null;
+      if(prepared){
+        if(prepared.owner!==owner||prepared.sourceFileId!==draft.fileId||!['static','video'].includes(prepared.format)||!prepared.file_id||!prepared.file_unique_id)
+          throw Error('STICKER_PREPARED_OWNER_MISMATCH');
+      }else{
+        fetched=await ports.fetchSource(draft.fileId,scratch);
+        converted=await convertStickerMedia({sourcePath:fetched.path,kind:draft.kind==='custom_emoji'?'emoji':'sticker'});
+      }
+      const format=prepared?.format??converted.format;
       const identity=await telegramApi('getMe',{});
       if(typeof identity?.username!=='string'||identity.is_bot!==true)
         throw new Error('STICKER_BOT_IDENTITY_INVALID');
@@ -151,8 +157,8 @@ export function createVideoBotSourceModule({
       try{
         return await registerStickerAsset({telegramApi,owner,
           botUsername:identity.username,title:draft.title,nonce:draft.nonce,
-          kind:draft.kind,format:converted.format,mediaPath:converted.path,
-          existingSetName:draft.setName??null,
+          kind:draft.kind,format,mediaPath:converted?.path,uploadedAsset:prepared,
+          emoji:draft.emoji??'🙂',existingSetName:draft.setName??null,
           onUploaded:async receipt=>{
             await stickerInventory.uploaded({operationId,ownerId:owner,
               format:receipt.format,fileUniqueId:receipt.fileUniqueId});
@@ -347,11 +353,34 @@ export function createVideoBotSourceModule({
     releasePendingSticker,packInventory:stickerInventory,editPack:stickerPackEditor,
     beginStickerSale:stickerSales.beginSell,stickerShopBaseUrl
   });
+  const packCatalog=createStickerPackCatalog({pool,inventory:stickerInventory,api:telegramApi});
+  const packApply=createStickerPackAggregate({pool,api:telegramApi,inventory:stickerInventory,salesStore:stickerSalesStore,topicPublisher:stickerTopicPublisher,publishSticker:stickerPublisher,reconcileSticker:stickerReconcile,releasePendingSticker,editPack:stickerPackEditor,gateOwner});
+  const aggregateEditor=createStickerPackEditor({api:telegramApi,sessionStore,screenTransport:screen,catalog:packCatalog,apply:packApply,termsUrl,
+    prepare:async({owner,kind,sourceFileId})=>{
+      const scratch=await mkdtemp(join(tmpdir(),'cv-pack-draft-'));
+      let fetched,converted;
+      try{
+        fetched=await ports.fetchSource(sourceFileId,scratch);
+        converted=await convertStickerMedia({sourcePath:fetched.path,kind:kind==='custom_emoji'?'emoji':'sticker'});
+        const uploaded=await telegramApi('uploadStickerFile',{user_id:owner,sticker:new Uint8Array(await readFile(converted.path)),sticker_format:converted.format});
+        if(!uploaded?.file_id||!uploaded.file_unique_id)throw Error('STICKER_DRAFT_UPLOAD_UNVERIFIED');
+        const item={owner,sourceFileId,file_id:uploaded.file_id,file_unique_id:uploaded.file_unique_id,format:converted.format};
+        // Confirm that the real converted media is retrievable before accepting the draft.
+        await stickerPreview({productId:'sp_000000000000000000000000',index:0,item});
+        return item;
+      }finally{await converted?.cleanup();await fetched?.cleanup();await rm(scratch,{recursive:true,force:true});}
+    },
+    preview:item=>stickerPreview({productId:'sp_000000000000000000000000',index:0,item})
+  });
   const handleCreatorUpdate=createCreatorBotUpdateHandler({
     api:telegramApi,sessionStore,listingStore,
     screenTransport:screen,mediaProcessor,publishListing,
     salesProvider:unifiedStarsSales,starsLedger,termsUrl,
-    stickerHandler:stickerWizard.handle,
+    stickerHandler:async update=>{
+      const result=await aggregateEditor.handle(update);
+      if(result?.handled)return result;
+      return stickerWizard.handle(update);
+    },
     stickerSalesHandler:stickerSales.handle,
     stickerSalesPayments:stickerSales.payments,
     stickerTopicPreview:stickerTopicPublisher?.handlePreview,

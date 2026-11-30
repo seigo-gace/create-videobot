@@ -117,7 +117,7 @@ async function safelyReadSet(api,name){
  */
 export async function registerStickerAsset({
   telegramApi,owner,botUsername,title,nonce,kind='regular',format,
-  mediaPath,emoji='🙂',existingSetName=null,
+  mediaPath,uploadedAsset=null,emoji='🙂',existingSetName=null,
   onUploaded, onBeforeMutation, onVerified
 }={}){
   if(typeof telegramApi!=='function')throw new Error('STICKER_API_REQUIRED');
@@ -137,15 +137,17 @@ export async function registerStickerAsset({
   }else{
     name=createStickerSetShortName({owner:user_id,botUsername:username,nonce});
   }
-  if(typeof mediaPath!=='string'||!mediaPath.startsWith('/'))
-    throw new Error('STICKER_MEDIA_PATH_INVALID');
-  const bytes=await readFile(mediaPath);
-  const max=stickerFormat==='video'?256*1024:512*1024;
-  if(bytes.length<1||bytes.length>max)throw new Error('STICKER_MEDIA_SIZE_INVALID');
-  // uploadStickerFile's transport already builds multipart/form-data.
-  const uploaded=await telegramApi('uploadStickerFile',{
-    user_id,sticker:new Uint8Array(bytes),sticker_format:stickerFormat
-  });
+  let uploaded=uploadedAsset;
+  if(uploadedAsset!==null){
+    if(uploadedAsset.format!==stickerFormat||uploadedAsset.owner!==user_id)
+      throw Error('STICKER_PREPARED_OWNER_MISMATCH');
+  }else{
+    if(typeof mediaPath!=='string'||!mediaPath.startsWith('/'))throw Error('STICKER_MEDIA_PATH_INVALID');
+    const bytes=await readFile(mediaPath);
+    const max=stickerFormat==='video'?256*1024:512*1024;
+    if(bytes.length<1||bytes.length>max)throw Error('STICKER_MEDIA_SIZE_INVALID');
+    uploaded=await telegramApi('uploadStickerFile',{user_id,sticker:new Uint8Array(bytes),sticker_format:stickerFormat});
+  }
   if(typeof uploaded?.file_id!=='string'||!uploaded.file_id||
     typeof uploaded?.file_unique_id!=='string'||!uploaded.file_unique_id)
     throw new Error('STICKER_UPLOAD_RECEIPT_INVALID');

@@ -25,7 +25,7 @@ export function createPostgresStickerSales(pool){
  if(typeof pool?.query!=='function'||typeof pool?.connect!=='function')
    throw Error('STICKER_SALE_DB_REQUIRED');
  return {
-  async publish({sellerId,packName,set,priceStars,productId,sellerFeeAccepted=false}={}){
+  async publish({sellerId,packName,set,priceStars,productId,sellerFeeAccepted=false,initiallyPaused=false}={}){
    if(sellerFeeAccepted!==true)throw Error('STICKER_SALE_FEE_ACCEPTANCE_REQUIRED');
    const seller=positive(sellerId,'SELLER'),name=pack(packName),stars=price(priceStars),product=key(productId,'sp');
    if(set?.name!==name)throw Error('STICKER_SALE_SNAPSHOT_PACK_MISMATCH');
@@ -55,9 +55,9 @@ export function createPostgresStickerSales(pool){
        "SELECT COALESCE(MAX(version),0)+1 AS next FROM videobot_sticker_products WHERE pack_name=$1",
        [name]);
      const result=await client.query(
-       "INSERT INTO videobot_sticker_products (product_id,pack_name,version,seller_user_id,kind,title,price_stars,items,management_fee_bps,fee_policy_id,fee_terms_accepted_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,NOW()) RETURNING product_id,version",
+       "INSERT INTO videobot_sticker_products (product_id,pack_name,version,seller_user_id,kind,title,price_stars,items,management_fee_bps,fee_policy_id,fee_terms_accepted_at,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,NOW(),CASE WHEN $11::boolean THEN 'paused' ELSE 'published' END) RETURNING product_id,version",
        [product,name,Number(version.rows[0].next),seller,set.sticker_type,
-        set.title,stars,JSON.stringify(items),MANAGEMENT_FEE_BASIS_POINTS,STICKER_MANAGEMENT_FEE_POLICY_ID]);
+        set.title,stars,JSON.stringify(items),MANAGEMENT_FEE_BASIS_POINTS,STICKER_MANAGEMENT_FEE_POLICY_ID,initiallyPaused===true]);
      await client.query('COMMIT');
      return {productId:result.rows[0].product_id,version:Number(result.rows[0].version),priceStars:stars};
    }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}

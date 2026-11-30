@@ -31,7 +31,7 @@ export function createVideoBotScreenTransport(telegramApi) {
       panel.entities.some(e=>e?.type!=='text_link' ||
         !Number.isSafeInteger(e.offset)||e.offset<0||
         !Number.isSafeInteger(e.length)||e.length<1||
-        typeof e.url!=='string'||!e.url.startsWith('https://t.me/CreateVdobot?start=ved_'))))
+        typeof e.url!=='string'||(!e.url.startsWith('https://t.me/CreateVdobot?start=ved_')&&!(e.url===panel.termsUrl&&/^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9/_-]+\.html$/.test(e.url))))))
       throw new Error('invalid creator text links');
     if(panel.replyToMessageId!==undefined)positive(panel.replyToMessageId,'PREVIEW_MESSAGE');
     // When a private three-item media group exists, attach the editable
@@ -50,7 +50,7 @@ export function createVideoBotScreenTransport(telegramApi) {
       if(panel.editStickerSalePreview===true&&id!==null){
         try{
           await telegramApi('editMessageMedia',{...common,message_id:id,
-            media:{type,media:'attach://sticker_preview',caption:panel.text}});
+            media:{type,media:'attach://sticker_preview',caption:panel.text,...(panel.entities?{caption_entities:panel.entities}:{})}});
           return {messageId:id,replaced:true};
         }catch(error){
           const result=editOutcome(error);
@@ -59,7 +59,7 @@ export function createVideoBotScreenTransport(telegramApi) {
         }
       }
       const sent=await telegramApi(type==='photo'?'sendPhoto':'sendAnimation',{
-        ...common,[type]:'attach://sticker_preview',caption:panel.text,
+        ...common,[type]:'attach://sticker_preview',caption:panel.text,...(panel.entities?{caption_entities:panel.entities}:{}),
         protect_content:true,disable_notification:true});
       if(!Number.isSafeInteger(sent?.message_id)||sent.message_id<=0)
         throw Error('STICKER_PREVIEW_SEND_UNKNOWN');

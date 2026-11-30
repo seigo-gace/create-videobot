@@ -109,7 +109,8 @@ export function createTelegramBotApi({token, fetchImpl=globalThis.fetch, timeout
     try{reply=await response.json();}catch{throw Error('Telegram API request failed');}
     const description=typeof reply?.description==='string'?reply.description.toLowerCase():'';
     if(/^bad request: message is not modified$/.test(description))return {alreadyCurrent:true};
-    if(/^bad request: (message to edit not found|message to be edited not found|message can.t be edited|message cannot be edited|message_id_invalid)$/.test(description))
+    if(/^bad request: (message to edit not found|message to be edited not found|message can.t be edited|message cannot be edited|message_id_invalid)$/.test(description)||
+       (Number.isSafeInteger(params.chat_id)&&params.chat_id>0&&/^bad request: (there is no media in the message to edit|message is not a media message|message content type cannot be edited)$/.test(description)))
       throw Error('message cannot be edited');
     throw Error('Telegram API request failed');
   }
@@ -134,6 +135,12 @@ export function createTelegramBotApi({token, fetchImpl=globalThis.fetch, timeout
     const error=new Error('STICKER_TELEGRAM_REGISTRATION_REJECTED');
     error.definitiveTelegramRejection=true;
     throw error;
+  }
+  if(response.status===400&&method==='getStickerSet'){
+    let reply;try{reply=await response.json();}catch{throw Error('Telegram API request failed');}
+    const description=String(reply?.description??'').toLowerCase();
+    if(/^bad request: (stickerset_invalid|sticker set not found)$/.test(description))return null;
+    throw Error('Telegram API request failed');
   }
   if(response.status!==200)throw new Error('Telegram API request failed');
   const reply=await response.json();

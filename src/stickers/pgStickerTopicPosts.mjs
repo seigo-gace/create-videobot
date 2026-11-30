@@ -70,6 +70,35 @@ export function createPostgresStickerTopicPosts(pool){
       [product(productId),owner(sellerId),text]);
     if(q.rowCount!==1)throw Error('STICKER_TOPIC_EDIT_RECEIPT_STALE');
   },
+  // Rebind the same message to a new immutable sale version atomically.
+  async rebindVersion({oldProductId,productId,sellerId,topic,text}){
+    const old=product(oldProductId),next=product(productId),seller=owner(sellerId);
+    if(old===next||typeof text!=='string'||!text||text.length>4096)throw Error('STICKER_TOPIC_VERSION_INVALID');
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      const q=await client.query("SELECT p.product_id,p.pack_name,p.seller_user_id,p.status FROM videobot_sticker_products p WHERE p.product_id IN ($1,$2) ORDER BY p.product_id FOR UPDATE",[old,next]);
+      if(q.rowCount!==2||q.rows.some(x=>String(x.seller_user_id)!==String(seller))||q.rows[0].pack_name!==q.rows[1].pack_name)throw Error('STICKER_TOPIC_VERSION_OWNER_MISMATCH');
+      const r=await client.query("SELECT * FROM videobot_sticker_topic_posts WHERE product_id IN ($1,$2) AND seller_user_id=$3 FOR UPDATE",[old,next,seller]);
+      if(r.rowCount!==1)throw Error('STICKER_TOPIC_VERSION_RECEIPT_MISMATCH');
+      const row=r.rows[0];
+      if(Number(row.chat_id)!==topic.chatId||Number(row.message_thread_id)!==topic.threadId||!row.telegram_message_id)throw Error('STICKER_TOPIC_VERSION_ROUTE_MISMATCH');
+      if(row.product_id===old){
+        if(row.status!=='sent')throw Error('STICKER_TOPIC_VERSION_PREVIOUS_NOT_SENT');
+        await client.query("UPDATE videobot_sticker_products SET status='paused' WHERE product_id=$1",[old]);
+        await client.query("UPDATE videobot_sticker_products SET status='published' WHERE product_id=$1",[next]);
+        const changed=await client.query("UPDATE videobot_sticker_topic_posts SET product_id=$2,status='sending',display_text=$3,public_invoice_url=NULL,updated_at=NOW() WHERE product_id=$1 RETURNING *",[old,next,text]);
+        if(changed.rowCount!==1)throw Error('STICKER_TOPIC_VERSION_BIND_FAILED');
+        await client.query('COMMIT');return changed.rows[0];
+      }
+      if(!['sending','sent','needs_reconcile'].includes(row.status)||q.rows.find(x=>x.product_id===next)?.status!=='published'||q.rows.find(x=>x.product_id===old)?.status!=='paused')throw Error('STICKER_TOPIC_VERSION_RESUME_INVALID');
+      await client.query('COMMIT');return row;
+    }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+  },
+  async confirmVersion({productId,sellerId,messageId,text}){
+    const r=await pool.query("UPDATE videobot_sticker_topic_posts SET status='sent',display_text=$4,updated_at=NOW() WHERE product_id=$1 AND seller_user_id=$2 AND telegram_message_id=$3 AND status IN ('sending','sent','needs_reconcile') AND public_invoice_url IS NOT NULL RETURNING product_id",[product(productId),owner(sellerId),positive(messageId),text]);
+    if(r.rowCount!==1)throw Error('STICKER_TOPIC_VERSION_READBACK_FAILED');
+  },
   async deleted(productId,sellerId){
     const q=await pool.query(
       "UPDATE videobot_sticker_topic_posts SET status='deleted',updated_at=NOW()"+
