@@ -82,10 +82,10 @@ test('GayBBS handoff uses existing video and sticker owner without a duplicate m
  });
  const sticker=await handler({message:{chat:{id:39,type:'private'},from:{id:39},text:'/start sticker',message_id:1}});
  assert.deepEqual(sticker,{handled:true,owner:'sticker'});
- assert.equal(calls.length,0,'sticker must not open the unrelated video menu');
+ assert.deepEqual(calls.map(x=>x.method),['deleteMessage'],'sticker must only clean the internal start, not open the video menu');
  await handler({message:{chat:{id:39,type:'private'},from:{id:39},text:'/start video',message_id:2}});
  assert.equal(calls.filter(c=>c.method==='screen').length,1);
- assert.match(calls.at(-1).payload.text,/動画/);
+ assert.match(calls.find(x=>x.method==='screen').payload.text,/動画/);
 });
 
 
@@ -188,7 +188,7 @@ test('invoice offer button enters purchase before sticker start handler, without
 
 test('private start command is cleaned for successful, stale and failing pack navigation; groups are untouched',async()=>{
  const calls=[];let fail=false;
- const handler=createCreatorBotUpdateHandler({api:async(method,params)=>{calls.push({method,params});return true;},sessionStore:{read:async()=>null,write:async()=>null,setScreen:async()=>null},screenTransport:{show:async()=>({messageId:11})},listingStore:{listByOwner:async()=>[]},stickerHandler:async()=>{if(fail)throw Error('navigation failed');return {handled:true,stale:true};}});
+ const handler=createCreatorBotUpdateHandler({api:async(method,params)=>{calls.push({method,params});return true;},sessionStore:{read:async()=>null,write:async()=>null,setScreen:async()=>null},screenTransport:{show:async()=>({messageId:11})},listingStore:{listByOwner:async()=>[],getOwned:async()=>null},stickerHandler:async()=>{if(fail)throw Error('navigation failed');return {handled:true,stale:true};}});
  const msg=(id,text)=>({message:{chat:{id:33,type:'private'},from:{id:33},message_id:id,text}});
  await handler(msg(21,'/start ved_pk_open_0_r1'));
  fail=true;await assert.rejects(()=>handler(msg(22,'/start sticker')),/navigation failed/);

@@ -394,6 +394,6 @@ export function createVideoBotSourceModule({
     handleTelegramWebhook,
     // Named components for deterministic Source/isolated DB verification.
     listingStore,sessionStore,receiptStore,videoInvoiceStore,videoInvoiceSales,starsLedger,unifiedStarsSales,creatorRefundReconciler,updateStore,
-    stickerInventory,stickerSalesStore,stickerPaidPhoto,stickerGifts,stickerTopicPosts,stickerTopicPublisher,stickerWizard,ensureStickerEntryPin,publishListing,handleCreatorUpdate
+    stickerInventory,stickerSalesStore,stickerPaidPhoto,stickerGifts,stickerTopicPosts,stickerTopicPublisher,stickerWizard,aggregateEditor,ensureStickerEntryPin,publishListing,handleCreatorUpdate
   });
 }

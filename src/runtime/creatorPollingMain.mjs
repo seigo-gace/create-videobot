@@ -170,6 +170,19 @@ export async function runCreatorPollingMain({
  let shopServer=null;
  const workerStop=new AbortController(),workers=[];
  try{
+  // One-time UI refresh runs before the single poller consumes updates.
+  // Only already-open, non-mutating pack lists are replaced; never reopen
+  // a buyer receipt, an active draft, or an uncertain registration.
+  if(typeof rt.source?.sessionStore?.listPackListsForUiRefresh==='function'&&typeof rt.source?.aggregateEditor?.refreshExistingList==='function'){
+   try{
+    const owners=await rt.source.sessionStore.listPackListsForUiRefresh();
+    let refreshed=0;
+    for(const id of owners){
+     try{const r=await rt.source.aggregateEditor.refreshExistingList(id);if(r.refreshed)refreshed++;}catch{onStatus('PACK_LIST_REFRESH_FAILED=YES');}
+    }
+    onStatus('PACK_LIST_REFRESHED_COUNT='+refreshed);
+   }catch{onStatus('PACK_LIST_REFRESH_QUERY_FAILED=YES');}
+  }
   const port=process.env.VIDEOBOT_SHOP_HTTP_PORT;
   if(port!==undefined&&port!==''){
    if(port!=='8766')throw Error('STICKER_SHOP_UNAPPROVED_LISTEN_PORT');

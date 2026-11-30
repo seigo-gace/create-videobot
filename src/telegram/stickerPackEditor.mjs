@@ -14,6 +14,7 @@ const kinds=['regular','custom_emoji'];
 const safeId=x=>Number.isSafeInteger(x)&&x>0;
 const wrap=(i,n)=>n?(i+n)%n:0;
 const isLink=(s)=>typeof s==='string'&&/^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9/_-]+\.html$/.test(s);
+export const PACK_UI_VERSION=2;
 const own=(s)=>s?.screen==='sticker_pack_editor';
 const ownedPackScreen=m=>m?.from?.is_bot===true&&String(m.from.username??'').toLowerCase()==='createvdobot'&&
  (m.reply_markup?.inline_keyboard??[]).some(row=>row.some(b=>/^(?:pk:|sticker:)/.test(b.callback_data??'')));
@@ -150,9 +151,9 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
  }
  async function cleanHistory(id,current,old){
   if(typeof sessionStore.listPriorPackScreens!=='function')return;
-  const known=await sessionStore.listPriorPackScreens(id).catch(()=>[]);
+  const known=[...new Set([...(old?.packEditor?.priorScreenIds??[]),...await sessionStore.listPriorPackScreens(id).catch(()=>[])])];
   const already=new Set(old?.packEditor?.retiredScreenIds??[]);
-  for(const msg of known){
+  for(const msg of known.filter(x=>x!==current&&!already.has(x)).slice(0,10)){
    if(msg===current||already.has(msg))continue;
    if(await retire(id,msg))already.add(msg);
   }
@@ -160,14 +161,17 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
    await sessionStore.recordRetiredPackScreens(id,current,[...already].slice(-100)).catch(()=>{});
  }
  async function write(id,old,patch,{draw=true,fresh=false}={}){
-  const next={...old,screen:'sticker_pack_editor',waiting:null,packEditor:{...old?.packEditor,...patch},revision:(old?.revision??0)+1};
+  const next={...old,screen:'sticker_pack_editor',waiting:null,packEditor:{...old?.packEditor,...patch,uiVersion:PACK_UI_VERSION},revision:(old?.revision??0)+1};
   await sessionStore.write(id,old?.revision??0,next);
   if(!draw)return next;
   let panel=stickerPackPanel(next,next.revision,{termsUrl});
   if(panel.item){try{const media=await preview(panel.item);panel={...panel,stickerSalePreview:media,editStickerSalePreview:true};}catch{panel.text+='\n⚠️ 画像を取得できません。素材は保持されています。';}}
   const previous=next.screenMessageId??null;
   const result=await screenTransport.show(id,fresh?null:previous,{...panel,retainPrevious:true});
-  if(result.messageId!==previous)await sessionStore.setScreen(id,next.revision,result.messageId);
+  if(result.messageId!==previous){
+   if(typeof sessionStore.setPackScreen==='function')await sessionStore.setPackScreen(id,next.revision,result.messageId,previous);
+   else await sessionStore.setScreen(id,next.revision,result.messageId);
+  }
   if(previous&&previous!==result.messageId){
    if(await retire(id,previous)&&typeof sessionStore.recordRetiredPackScreens==='function')
     await sessionStore.recordRetiredPackScreens(id,result.messageId,[...new Set([...(old?.packEditor?.retiredScreenIds??[]),previous])].slice(-100)).catch(()=>{});
@@ -340,5 +344,11 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
   }
   return {handled:true};
  }
- return {handle};
+ async function refreshExistingList(id){
+  const old=await sessionStore.read(id);
+  if(!own(old)||oldLocked(old)||old.packEditor?.pending||old.packEditor?.view!=='list'||old.packEditor.uiVersion===PACK_UI_VERSION)return {refreshed:false};
+  await list(id,old,{page:old.packEditor.page??0,fresh:true});
+  return {refreshed:true};
+ }
+ return {handle,refreshExistingList};
 }

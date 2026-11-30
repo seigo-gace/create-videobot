@@ -93,3 +93,12 @@ test('reopen pack list sends a fresh screen and retires the previous message, wi
  assert.match(f.panel.text,/ステッカー一覧/);
  assert.deepEqual(f.apiCalls.filter(x=>x.method==='deleteMessage').map(x=>x.params.message_id),[old]);
 });
+
+test('obsolete bot-owned pack screen is retired, while latest draft and revision are preserved',async()=>{
+ const f=fixture();await f.msg({text:'/start sticker'});const old=f.state.screenMessageId;
+ await f.msg({text:'/start'});const current=f.state.screenMessageId;
+ await f.editor.handle({callback_query:{id:'old',from:{id:owner},message:{chat:{id:owner,type:'private'},message_id:old,from:{is_bot:true,username:'CreateVdobot'},reply_markup:{inline_keyboard:[[{callback_data:'pk:new|r1'}]]}},data:'pk:new|r1'}});
+ assert.equal(f.state.screenMessageId,current);assert.equal(f.state.packEditor.view,'list');
+ assert.equal(f.applyCalls.length,0);
+ assert.ok(f.apiCalls.some(x=>x.method==='deleteMessage'&&x.params.message_id===old));
+});
