@@ -1040,7 +1040,7 @@ test('accepted video editor input is durably persisted and removed before visibl
 });
 
 test('non-owner cannot price a video but can complete free publication',async()=>{
- const published=[],saved=[],x=setup({canSetStars:async()=>false,listingStoreOverride:{async createDraft(owner,id,draft){saved.push(draft);return {id,revision:1,sellerId:String(owner),...draft};},async markPublished(){return {status:'published'};}},publishListing:async data=>{published.push(data);return {posted:true,freeMessageIds:[101,102,103],paidMessageId:104,saleMode:'free'};}});
+ const published=[],saved=[],x=setup({canSetStars:async()=>false,listingStoreOverride:{async createDraft(owner,id,draft){saved.push(draft);return {id,revision:1,sellerId:String(owner),...draft};},async updateDraft(){throw Error('unexpected update');},async markPublished(){return {status:'published'};}},publishListing:async data=>{published.push(data);return {posted:true,freeMessageIds:[101,102,103],paidMessageId:104,saleMode:'free'};}});
  await x.callback('menu:listing');await x.send({video:{file_id:'main001'},caption:'無料動画'});await x.callback('entry:skip|r'+x.states.get(33).revision);
  assert.ok(!x.screens.at(-1).panel.entities?.some(e=>e.url.includes('ved_price_')));
  await x.callback('edit:price:300|r'+x.states.get(33).revision);assert.equal(x.states.get(33).draft.priceStars,null);
