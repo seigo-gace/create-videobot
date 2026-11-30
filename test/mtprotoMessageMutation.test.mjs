@@ -37,6 +37,8 @@ test('caption and media return observed topic, bot, file, caption and keyboard',
  const r=await h.mutate('editMessageMedia',{chat_id:chat,message_id:8,media:{type:'photo',media:'attach://sticker_preview',caption:'new'},sticker_preview_bytes:Buffer.from([1]),reply_markup:{inline_keyboard:[]}});
  assert.deepEqual(r,{message_id:8,chat:{id:chat},from:{id:123},message_thread_id:4,reply_markup:{inline_keyboard:[]},caption:'new',photo:[{file_id:'actualFile'}]});
  assert.equal(h.calls[1][1].media.options.caption,'new');
+ assert.equal(h.calls[1][1].media.options.fileName,'preview.png');
+ assert.equal(h.calls[1][1].media.options.fileMime,'image/png');
  await h.mutate('editMessageCaption',{chat_id:chat,message_id:8,caption:'changed'});
  assert.equal(h.calls.at(-2)[1].text,'changed');
 });
@@ -53,3 +55,5 @@ test('login uses bot token, disables updates, rejects another identity and close
 });
 
 test('stale server readback after write is an unknown result, never reported as success',async()=>{const h=harness();h.client.editMessage=async()=>{};await assert.rejects(h.mutate('editMessageText',{chat_id:45,message_id:8,text:'new'}),/MTProto message mutation failed/);});
+
+test('existing preview size and format validation is preserved',async()=>{const h=harness();for(const [type,n] of [['photo',0],['photo',1500001],['video',1]]){await assert.rejects(h.mutate('editMessageMedia',{chat_id:45,message_id:8,media:{type,media:'attach://sticker_preview'},sticker_preview_bytes:new Uint8Array(n)}),/STICKER_PREVIEW_UPLOAD_INVALID/);}assert.equal(h.calls.filter(c=>c[0]==='edit').length,0);});

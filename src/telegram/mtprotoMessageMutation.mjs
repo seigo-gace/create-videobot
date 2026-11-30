@@ -101,11 +101,11 @@ export function createMtprotoMessageMutation({client,botId,keyboard,media,parseH
     if(!['photo','animation','video'].includes(m.type)||typeof m.media!=='string')throw failure();
     let file=m.media;
     if(m.media.startsWith('attach://')){
-     if(m.media!=='attach://sticker_preview'||!bytes(p.sticker_preview_bytes)||!p.sticker_preview_bytes.length)throw failure();
+     if(m.media!=='attach://sticker_preview'||!['photo','animation'].includes(m.type)||!bytes(p.sticker_preview_bytes)||p.sticker_preview_bytes.byteLength<1||p.sticker_preview_bytes.byteLength>1_500_000)throw new Error('STICKER_PREVIEW_UPLOAD_INVALID');
      file=Buffer.from(p.sticker_preview_bytes);
     }else if(p.sticker_preview_bytes!==undefined||! /^[A-Za-z0-9_-]+$/.test(file))throw failure();
     const options={caption:inputText(m.caption??'',m.caption_entities,m.parse_mode,parseHtml)};
-    if(bytes(file))options.fileName=m.type==='photo'?'preview.jpg':m.type==='animation'?'preview.gif':'preview.mp4';
+    if(bytes(file)){options.fileName=m.type==='photo'?'preview.png':'preview.gif';options.fileMime=m.type==='photo'?'image/png':'image/gif';}
     if(m.has_spoiler!==undefined)options.spoiler=m.has_spoiler;
     if(m.supports_streaming!==undefined)options.supportsStreaming=m.supports_streaming;
     for(const k of ['width','height','duration'])if(m[k]!==undefined)options[k]=m[k];
@@ -127,6 +127,7 @@ export function createMtprotoMessageMutation({client,botId,keyboard,media,parseH
    return actual;
   }catch(e){
    const code=rpcCode(e);
+   if(code==='STICKER_PREVIEW_UPLOAD_INVALID')throw new Error(code);
    if(code==='MESSAGE_NOT_MODIFIED'){
     if(method==='editMessageText')throw new Error('message is not modified');
     if(method!=='deleteMessage')return {alreadyCurrent:true};

@@ -1,0 +1,9 @@
+# Optional overlay for the SAME existing polling container.
+# Do not apply without an authorized private application credential file.
+# Keep the existing base and local-media overlays; no additional service.
+services:
+  videobot-poll:
+    environment:
+      VIDEOBOT_MTPROTO_CONFIG_FILE: /run/secrets/videobot_mtproto_config
+    volumes:
+      - ${VIDEOBOT_MTPROTO_CONFIG_SOURCE:?authorized_private_mtproto_config_required}:/run/secrets/videobot_mtproto_config:ro
