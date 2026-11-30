@@ -161,9 +161,15 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
   if(typeof sessionStore.recordRetiredPackScreens==='function')
    await sessionStore.recordRetiredPackScreens(id,current,[...already].slice(-100)).catch(()=>{});
  }
- async function write(id,old,patch,{draw=true,fresh=false}={}){
+ async function write(id,old,patch,{draw=true,fresh=false,acceptedInputId=null}={}){
   const next={...old,screen:'sticker_pack_editor',waiting:null,packEditor:{...old?.packEditor,...patch,uiVersion:PACK_UI_VERSION},revision:(old?.revision??0)+1};
   await sessionStore.write(id,old?.revision??0,next);
+  // Same acceptance boundary as the video editor: persist, consume input,
+  // then update the existing screen. Do not delete invalid media or text.
+  if(safeId(acceptedInputId))try{
+   if(dmCleanup)await dmCleanup.retire(id,acceptedInputId);
+   else await api('deleteMessage',{chat_id:id,message_id:acceptedInputId});
+  }catch{/* existing durable cleanup retries; never replay the conversion */}
   if(!draw)return next;
   let panel=stickerPackPanel(next,next.revision,{termsUrl});
   if(panel.item){try{const media=await preview(panel.item);panel={...panel,stickerSalePreview:media,editStickerSalePreview:true};}catch{panel.text+='\n⚠️ 画像を取得できません。素材は保持されています。';}}
@@ -311,10 +317,7 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
   if(cb||!own(old)||/^\/start(?:@[A-Za-z0-9_]+)?(?:\s|$)/.test(m.text?.trim()??''))return {handled:false};
   if(p.pending)return {handled:true,locked:true};
   const change=async patch=>{
-   // Input message deletion is best-effort, not a reason to repeat conversion.
-   const result=await write(id,old,{error:'',...patch});
-   if(!patch.error)try{if(dmCleanup)await dmCleanup.retire(id,m.message_id);else await api('deleteMessage',{chat_id:id,message_id:m.message_id});}catch{/* preserve input if deletion is unavailable */}
-   return result;
+   return write(id,old,{error:'',...patch},{acceptedInputId:patch.error?null:m.message_id});
   };
   const val=m.text?.trim();
   if(p.view==='name'||p.view==='title'){

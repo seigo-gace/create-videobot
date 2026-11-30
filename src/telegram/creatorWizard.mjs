@@ -55,7 +55,7 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
   if(typeof listingStore?.listByOwner!=='function'||typeof listingStore?.getOwned!=='function')
     throw new Error('owner listing source required');
 
-  async function persistAndRender(ownerId,old,patch,panel,{verifiedResolution=false}={}) {
+  async function persistAndRender(ownerId,old,patch,panel,{verifiedResolution=false,acceptedInputId=null}={}) {
     const expected=old?.revision??0;
     // Never let an unrelated menu screen discard an ambiguous Stars
     // publication result. Only the verified reconciliation owner may
@@ -75,6 +75,11 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
        drawn.text.length<=1024)
       drawn.albumMessageId=next.albumMessageId;
     await sessionStore.write(ownerId,expected,next);
+    // Consume only the validated input after its durable state write and
+    // before the updated editor is visible. Failed deletion remains queued
+    // by the existing cleanup owner; never replay conversion or input.
+    if(dmCleanup&&Number.isSafeInteger(acceptedInputId)&&acceptedInputId>0)
+      await dmCleanup.retire(ownerId,acceptedInputId);
     // A text message cannot gain a reply-to-album relation through editMessageText.
     // After the first upload, create one replacement screen replying to the album.
     const firstAlbumScreen=Number.isSafeInteger(next.previewMessageId) &&
@@ -809,10 +814,10 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
         ?creatorFieldPanel(draft,old.field||old.waiting,rev,note)
         :nextScreen==='description'
           ?creatorDescriptionPanel(draft,rev,note)
-          :statusPanel(draft,rev,note,nextScreen));
-    // Persist the accepted asset/text before deleting the user's message.
-    // Invalid or unconfirmed media is preserved rather than losing the only copy.
-    if(dmCleanup&&!error)await dmCleanup.retire(ownerId,messageId);
+          :statusPanel(draft,rev,note,nextScreen),
+      {acceptedInputId:!error&&!keepOriginalVideo?messageId:null});
+    // Invalid or unconfirmed media is preserved; only durable accepted input
+    // was queued and removed before the editor was updated.
     return rendered;
   }
   return {

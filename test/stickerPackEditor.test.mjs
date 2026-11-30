@@ -4,12 +4,12 @@ import {createStickerPackEditor,PACK_SELLER_TERMS_VERSION} from '../src/telegram
 import {PRICE_PRESETS} from '../src/telegram/creatorUi.mjs';
 
 const owner=42,termsUrl='https://example.test/terms.html';
-function fixture({fail=false}={}){
+function fixture({fail=false,dmCleanup,events=[]}={}){
  let state=null,panel=null,seq=100,applyCalls=[],prepared=0,apiCalls=[],rows={regular:[{packName:'demo_by_CreateVdobot',title:'既存パック',count:2,price:50,saleStatus:'published'}],custom_emoji:[]};
  const owned={kind:'regular',packName:'demo_by_CreateVdobot',title:'既存パック',baseTitle:'既存パック',description:'説明',price:50,accepted:true,termsVersion:PACK_SELLER_TERMS_VERSION,termsUrl,termsAcceptedAt:'2026-11-30T00:00:00Z',saleStatus:'published',items:[{file_id:'asset1',file_unique_id:'u1',emoji:'😀',existing:true},{file_id:'asset2',file_unique_id:'u2',emoji:'😢',existing:true}]};
  const clone=x=>structuredClone(x);
- const store={read:async()=>clone(state),write:async(id,rev,next)=>{assert.equal(id,owner);assert.equal(rev,state?.revision??0);assert.equal(next.revision,rev+1);state=clone(next);},setScreen:async(id,rev,messageId)=>{assert.equal(rev,state.revision);state.screenMessageId=messageId;}};
- const editor=createStickerPackEditor({api:async(method,params)=>{apiCalls.push({method,params});return true;},sessionStore:store,screenTransport:{show:async(id,prev,p)=>{panel=p;return {messageId:prev??++seq};}},
+ const store={read:async()=>clone(state),write:async(id,rev,next)=>{assert.equal(id,owner);assert.equal(rev,state?.revision??0);assert.equal(next.revision,rev+1);state=clone(next);events.push('persist');},setScreen:async(id,rev,messageId)=>{assert.equal(rev,state.revision);state.screenMessageId=messageId;}};
+ const editor=createStickerPackEditor({dmCleanup,api:async(method,params)=>{apiCalls.push({method,params});return true;},sessionStore:store,screenTransport:{show:async(id,prev,p)=>{events.push('render');panel=p;return {messageId:prev??++seq};}},
   catalog:{list:async(id,kind)=>clone(rows[kind]),open:async(id,name)=>name===owned.packName?clone(owned):null},
   prepare:async({owner,kind,sourceFileId})=>({owner,sourceFileId,file_id:'converted_'+(++prepared),file_unique_id:'new_'+prepared,format:'static'}),
   preview:async item=>({type:'photo',bytes:new Uint8Array([Number(item.file_id.at(-1))||1])}),termsUrl,
@@ -101,4 +101,22 @@ test('obsolete bot-owned pack screen is retired, while latest draft and revision
  assert.equal(f.state.screenMessageId,current);assert.equal(f.state.packEditor.view,'list');
  assert.equal(f.applyCalls.length,0);
  assert.ok(f.apiCalls.some(x=>x.method==='deleteMessage'&&x.params.message_id===old));
+});
+
+test('accepted pack editor input is durably persisted and consumed before visible render',async()=>{
+ const events=[];
+ const f=fixture({events,dmCleanup:{retire:async(owner,id)=>{events.push('retire');return true;}}});
+ await f.msg({text:'/start sticker'});await f.tap('new');
+ events.length=0;
+ await f.msg({text:'Test pack'});
+ assert.deepEqual(events,['persist','retire','render']);
+ await f.field('price');await f.tap('custom');
+ events.length=0;
+ await f.msg({text:'0'});
+ assert.deepEqual(events,['persist','render']);
+ assert.match(f.panel.text,/1〜25000/);
+ events.length=0;
+ await f.msg({text:'101'});
+ assert.deepEqual(events,['persist','retire','render']);
+ assert.equal(f.state.packEditor.draft.price,101);
 });

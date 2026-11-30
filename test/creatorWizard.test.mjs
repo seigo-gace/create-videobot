@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCreatorWizard } from '../src/telegram/creatorWizard.mjs';
 
-function setup({listingStoreOverride={},publishListing,salesProvider,mediaProcessorOverride={},termsUrl='https://example.test/createvdobot-terms.html'}={}){
+function setup({listingStoreOverride={},publishListing,salesProvider,mediaProcessorOverride={},dmCleanup,events=[],termsUrl='https://example.test/createvdobot-terms.html'}={}){
   const states=new Map(),calls=[],screens=[];
   const sessionStore={
     async read(id){return states.get(id)??null;},
     async write(id,expected,next){
       const v=states.get(id);
       if((v?.revision??0)!==expected)throw new Error('SESSION_REVISION_STALE');
-      states.set(id,{...next});
+      states.set(id,{...next});events.push('persist');
     },
     async setScreen(id,rev,messageId){
       const v=states.get(id);
@@ -26,7 +26,7 @@ function setup({listingStoreOverride={},publishListing,salesProvider,mediaProces
   };
   const screenTransport={
     async show(userId,oldId,panel){
-      screens.push({userId,oldId,panel});
+      events.push('render');screens.push({userId,oldId,panel});
       return {messageId:oldId||101,replaced:!!oldId};
     }
   };
@@ -43,7 +43,7 @@ function setup({listingStoreOverride={},publishListing,salesProvider,mediaProces
       return {thumbnail:{fileId:'photo_auto_1',secondFileId:'photo_auto_2'},sample:{fileId:'sample_auto_1',durationSeconds:30}};
     }
   };
-  const handler=createCreatorWizard({api,sessionStore,screenTransport,listingStore:{...store,...listingStoreOverride},mediaProcessor:{...mediaProcessor,...mediaProcessorOverride},publishListing,salesProvider,termsUrl});
+  const handler=createCreatorWizard({api,sessionStore,screenTransport,listingStore:{...store,...listingStoreOverride},mediaProcessor:{...mediaProcessor,...mediaProcessorOverride},publishListing,salesProvider,termsUrl,dmCleanup});
   const callback=(action,id=101,from=33)=>handler.handle({
     callback_query:{id:'cq_'+action,from:{id:from},data:action,
       message:{chat:{id:33,type:'private'},message_id:id}}
@@ -1024,4 +1024,17 @@ test('return from unresolved review preserves receipt reconciliation and does no
   assert.equal(recoveries,0);
   assert.equal(x.states.get(33).publishing,'needs_reconcile');
   assert.deepEqual(x.states.get(33).pendingVideoDraft,pending);
+});
+
+test('accepted video editor input is durably persisted and removed before visible render',async()=>{
+ const events=[];
+ const x=setup({events,dmCleanup:{retire:async(owner,id)=>{events.push('retire:'+id);return true;}}});
+ await x.callback('menu:listing');
+ await x.send({video:{file_id:'main001',duration:90},caption:'Test'},210);
+ await x.callback('entry:skip|r'+x.states.get(33).revision);
+ await x.handler.openTextEdit({message:{chat:{id:33,type:'private'},from:{id:33},message_id:300}},'title',x.states.get(33).revision);
+ events.length=0;
+ await x.send({text:'Edited'},301);
+ assert.equal(x.states.get(33).draft.title,'Edited');
+ assert.deepEqual(events,['persist','retire:301','render']);
 });
