@@ -9,6 +9,7 @@ import {createPostgresOwnerUpdateQueue} from './creatorOwnerUpdateJobs.mjs';
 import {createPostgresCreatorRefundReconciler} from '../sales/pgCreatorRefundReconciler.mjs';
 import {createPostgresUnifiedStarsSales} from '../sales/pgUnifiedStarsSales.mjs';
 import {createHash} from 'node:crypto';
+import {createPostgresDmCleanupStore,createCreatorDmCleanup} from '../telegram/creatorDmCleanup.mjs';
 const {Pool}=pg;
 if(process.env.CI_DOCKER_DB_TEST_ONLY!=='YES' ||
    !/^postgres:\/\/videobot_ci:ci_only_not_a_secret@127\.0\.0\.1:5432\/videobot_migration_ci$/.test(process.env.CI_VIDEO_DB_DSN||'')){
@@ -24,6 +25,31 @@ try {
  // A second real transaction must be idempotent on a migrated database.
  const repeat=await applyCreatorSchema({pool});
  assertCreatorSchemaApplied(repeat);
+ // Real SQL lifecycle, including failed deletion retry, media-group IDs,
+ // cross-feature replacement, and historic command recovery.
+ const dmStore=createPostgresDmCleanupStore(pool),dmOwner=912345;
+ let dmFail=true,dmActive=91001;
+ const dmCalls=[];
+ const dm=createCreatorDmCleanup({store:dmStore,api:async(method,p)=>{
+  if(method!=='deleteMessage')throw Error('unexpected dm test method');
+  dmCalls.push(p.message_id);if(dmFail)throw Error('test network loss');return true;
+ },sessionStore:{read:async()=>({screenMessageId:dmActive})}});
+ const dmCmd={message:{chat:{id:dmOwner,type:'private'},from:{id:dmOwner},message_id:91000,text:'/start'}};
+ await dm.consumeCommand(dmCmd);
+ const dmRead=async()=> (await pool.query('SELECT message_id,kind,status FROM videobot_creator_dm_cleanup WHERE owner_user_id=$1 ORDER BY message_id',[dmOwner])).rows.map(x=>[Number(x.message_id),x.kind,x.status]);
+ if(JSON.stringify(await dmRead())!==JSON.stringify([[91000,'command','pending']]))throw Error('DM_COMMAND_RETRY_NOT_DURABLE');
+ await pool.query("UPDATE videobot_creator_dm_cleanup SET next_attempt_at=NOW() WHERE owner_user_id=$1",[dmOwner]);
+ dmFail=false;await dm.sweep(dmOwner);
+ let nextDm=91002;
+ const transport=dm.wrap({show:async()=>({messageId:nextDm})});
+ await transport.show(dmOwner,91001,{text:'video'});
+ dmActive=91002;await dm.trackGroup(dmOwner,[91003,91004,91005]);
+ nextDm=91005;await transport.show(dmOwner,91002,{text:'preview',albumMessageId:91005});
+ dmActive=91005;nextDm=91006;await transport.show(dmOwner,91005,{text:'sticker'});
+ dmActive=91006;
+ const dmRows=await dmRead();
+ if(dmRows.filter(x=>x[1]==='screen'&&x[2]==='current').length!==1||!dmRows.some(x=>x[0]===91006&&x[2]==='current')||dmRows.filter(x=>x[0]!==91006).some(x=>x[2]!=='removed')||dmCalls.includes(91006))throw Error('DM_SINGLE_SCREEN_LIFECYCLE_FAILED');
+ process.stdout.write('DOCKER_NODE_POSTGRES_DM_CLEANUP=PASS\n');
  // Verify the durable owner-ordered inbox against REAL PostgreSQL.
  const queue=createPostgresOwnerUpdateQueue(pool);
  const updates=[

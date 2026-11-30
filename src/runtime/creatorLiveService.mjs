@@ -33,9 +33,9 @@ export function createCreatorLiveService({
     readiness:async()=>{
       if(verifiedIdentity!==true)return false;
       try{
-        const result=await pool.query("SELECT to_regclass('videobot_webhook_updates') AS updates, to_regclass('videobot_creator_sessions') AS sessions, to_regclass('videobot_listings') AS listings, to_regclass('videobot_stars_ledger') AS stars");
+        const result=await pool.query("SELECT to_regclass('videobot_webhook_updates') AS updates, to_regclass('videobot_creator_sessions') AS sessions, to_regclass('videobot_listings') AS listings, to_regclass('videobot_stars_ledger') AS stars, to_regclass('videobot_creator_dm_cleanup') AS dm_cleanup");
         const row=result?.rows?.[0];
-        return Boolean(row?.updates&&row?.sessions&&row?.listings&&row?.stars);
+        return Boolean(row?.updates&&row?.sessions&&row?.listings&&row?.stars&&row?.dm_cleanup);
       }catch{return false;}
     }
   });
@@ -46,9 +46,9 @@ export function createCreatorLiveService({
       verifiedIdentity=true;
       if(await (async()=>{
         try{
-          const q=await pool.query("SELECT to_regclass('videobot_webhook_updates') AS updates, to_regclass('videobot_creator_sessions') AS sessions, to_regclass('videobot_listings') AS listings, to_regclass('videobot_stars_ledger') AS stars");
+          const q=await pool.query("SELECT to_regclass('videobot_webhook_updates') AS updates, to_regclass('videobot_creator_sessions') AS sessions, to_regclass('videobot_listings') AS listings, to_regclass('videobot_stars_ledger') AS stars, to_regclass('videobot_creator_dm_cleanup') AS dm_cleanup");
           const r=q?.rows?.[0];
-          return !!(r?.updates&&r?.sessions&&r?.listings&&r?.stars);
+          return !!(r?.updates&&r?.sessions&&r?.listings&&r?.stars&&r?.dm_cleanup);
         }catch{return false;}
       })()!==true)throw new Error('VideoBot migrations missing');
       // This is a safe, idempotent owner-managed effect when the real GateApp

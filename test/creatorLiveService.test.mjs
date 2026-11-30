@@ -1,16 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createCleanupFixture} from './fixtures/creatorDmCleanupDb.mjs';
 import {createCreatorLiveService} from '../src/runtime/creatorLiveService.mjs';
 
 const token='123456:'+('x'.repeat(36));
 const secret='S'.repeat(30);
 function dependencies({dbReady=true,identityOk=true}={}){
  const events=[],updates=new Map(),sessions=new Map();
+ const cleanup=createCleanupFixture();
  const pool={async connect(){return {query:this.query.bind(this),release(){}};},async query(sql,args=[]){
+  const dm=cleanup.query(sql,args);if(dm)return dm;
   if(sql.startsWith('SELECT to_regclass')){
    return {rows:[{updates:dbReady?'videobot_webhook_updates':null,
     sessions:'videobot_creator_sessions',listings:'videobot_listings',
-    stars:'videobot_stars_ledger'}]};
+    stars:'videobot_stars_ledger',dm_cleanup:'videobot_creator_dm_cleanup'}]};
   }
   if(sql.startsWith('INSERT INTO videobot_webhook_updates')){
    const [id,hash]=args;
@@ -91,6 +94,7 @@ test('actual private runtime listens only after Bot identity and SQL migrations 
   assert.equal((await req()).status,200);
   assert.equal((await req()).status,200);
   assert.equal(deps.events.filter(x=>x.method==='sendMessage').length,1);
+  assert.equal(deps.events.filter(x=>x.method==='deleteMessage'&&x.params.message_id===7).length,1);
   assert.equal(deps.sessions.get(33).screenMessageId,22);
   assert.equal(deps.sessions.get(33).revision,1);
   assert.equal(deps.updates.get(17).status,'completed');

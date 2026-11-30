@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createCleanupFixture} from './fixtures/creatorDmCleanupDb.mjs';
 import {createVideoBotSourceModule} from '../src/telegram/creatorWiring.mjs';
 
 const secret='v'.repeat(32);
 function offline(){
  const sessions=new Map(),updates=new Map(),calls=[];
+ const cleanup=createCleanupFixture();
  const pool={async connect(){return {query:this.query.bind(this),release(){}};},async query(sql,params){
+  const dm=cleanup.query(sql,params);if(dm)return dm;
    const id=params?.[0];
    if(sql.startsWith('INSERT INTO videobot_webhook_updates')){
      if(updates.has(id))return {rowCount:0,rows:[]};
@@ -69,7 +72,7 @@ function offline(){
    const body=Buffer.from(JSON.stringify(update));
    return instance.handleTelegramWebhook({secretHeader:secret,body});
  };
- return {send,calls,updates,sessions};
+ return {send,calls,updates,sessions,cleanup};
 }
 function callback(id,data) {
  return {update_id:id,callback_query:{
@@ -82,9 +85,12 @@ test('source-composed offline Telegram webhook drives real wizard route with dur
  let r=await x.send({update_id:1,message:{message_id:1,from:{id:33},
   chat:{id:33,type:'private'},text:'/start'}});
  assert.equal(r.accepted,true);
- assert.ok(x.calls[0].params.text.includes('クリエーター投稿'));
- assert.ok(x.calls[0].params.reply_markup.inline_keyboard[0].some(x=>x.callback_data==='menu:video'));
- assert.ok(x.calls[0].params.reply_markup.inline_keyboard[0].some(x=>x.callback_data==='menu:stickers'));
+ const home=x.calls.find(x=>x.method==='sendMessage');
+ assert.ok(home.params.text.includes('クリエーター投稿'));
+ assert.ok(home.params.reply_markup.inline_keyboard[0].some(x=>x.callback_data==='menu:video'));
+ assert.ok(home.params.reply_markup.inline_keyboard[0].some(x=>x.callback_data==='menu:stickers'));
+ assert.equal(x.calls[0].method,'deleteMessage');
+ assert.equal(x.calls[0].params.message_id,1);
  r=await x.send(callback(2,'menu:listing'));
  assert.equal(r.handled,true);
  const state=()=>x.sessions.get(33);
@@ -99,8 +105,9 @@ test('source-composed offline Telegram webhook drives real wizard route with dur
  assert.equal(state().payload.draft.title,'夏の思い出');
  assert.equal(state().payload.screen,'description');
  assert.equal(state().payload.waiting,'description');
- assert.equal(x.calls.some(y=>y.method==='deleteMessage'&&y.params.message_id===11),false,
-   'original video stays visible when no confirmed album exists');
+ assert.equal(x.calls.some(y=>y.method==='deleteMessage'&&y.params.message_id===11),true,
+   'accepted reusable source video is deleted only after durable draft save');
+ assert.equal(x.cleanup.rows.get('33:11').status,'removed');
  const descriptionScreen=x.calls.filter(y=>['sendMessage','editMessageText'].includes(y.method)).at(-1);
  assert.match(descriptionScreen.params.text,/説明は省略できます/);
  await x.send(callback(4,'entry:skip|r3'));
