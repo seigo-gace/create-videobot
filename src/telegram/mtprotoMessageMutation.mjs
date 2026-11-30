@@ -140,14 +140,14 @@ export function createMtprotoMessageMutation({client,botId,keyboard,media,parseH
 }
 // Explicit caller-owned credential and separate session storage are required.
 // This factory does not read or copy the Local Bot API server's secrets.
-export async function openMtprotoMessageMutation({token,apiId,apiHash,storage,loadSdk=()=>import('@mtcute/node'),parseHtml}){
- if(typeof token!=='string'||!/^\d+:[A-Za-z0-9_-]{30,}$/.test(token)||!Number.isSafeInteger(apiId)||apiId<=0||typeof apiHash!=='string'||! /^[a-f0-9]{32}$/i.test(apiHash)||!storage)throw failure();
+export async function openMtprotoMessageMutation({token,apiId,apiHash,storage,expectedUsername='createvdobot',loadSdk=()=>import('@mtcute/node'),parseHtml}){
+ if(typeof token!=='string'||!/^\d+:[A-Za-z0-9_-]{30,}$/.test(token)||!Number.isSafeInteger(apiId)||apiId<=0||typeof apiHash!=='string'||! /^[a-f0-9]{32}$/i.test(apiHash)||!storage||typeof expectedUsername!=='string'||! /^[a-z][a-z0-9_]{4,31}$/i.test(expectedUsername))throw failure();
  let client;
  try{
   const sdk=await loadSdk();
   client=new sdk.TelegramClient({apiId,apiHash,storage,disableUpdates:true,logLevel:0});
   const self=await client.start({botToken:token});
-  if(self?.isBot!==true||self.id!==Number(token.split(':')[0])||self.username?.toLowerCase()!=='createvdobot')throw failure();
+  if(self?.isBot!==true||self.id!==Number(token.split(':')[0])||self.username?.toLowerCase()!==expectedUsername.toLowerCase())throw failure();
   return {mutate:createMtprotoMessageMutation({client,botId:self.id,keyboard:sdk.BotKeyboard,media:sdk.InputMedia,parseHtml:parseHtml??sdk.thtml}),close:()=>client.destroy()};
  }catch{try{await client?.destroy()}catch{}throw failure()}
 }
