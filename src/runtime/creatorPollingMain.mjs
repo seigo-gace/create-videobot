@@ -143,6 +143,7 @@ export async function createCreatorPollingRuntime({
    termsUrl:env.CREATEVDOBOT_TERMS_URL??'',
    webhookSecret:pollAdmissionSecret,
    storageApproved:true,mediaWorkRoot:scratch,
+   verifiedLongAgeMutation:mutation!=null,
    mediaPorts:{fetchSource,saveGenerated}
   });
   poller=createCreatorPollingConsumer({

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCreatorDmCleanup,startInput} from '../src/telegram/creatorDmCleanup.mjs';
+import {createCreatorDmCleanup,createPostgresDmCleanupStore,startInput} from '../src/telegram/creatorDmCleanup.mjs';
 function fixture(){
  const records=new Map(),calls=[];let failure=false,active=101;
  const k=(owner,id)=>owner+':'+id;
@@ -90,4 +90,25 @@ test('unknown preview update is not followed by a second send or a retired activ
  await assert.rejects(()=>screen.show(42,102,panel),/UNKNOWN/);
  assert.equal(calls,2);
  assert.equal(f.records.get('42:102').status,'current');
+});
+
+test('retired screen retry is enabled only for verified long-age mutation and never deletes current screen',async()=>{
+ for(const enabled of [false,true]){
+  const calls=[];let pending=false;
+  const svc=createCreatorDmCleanup({verifiedLongAgeMutation:enabled,api:async(method,p)=>{calls.push([method,p.message_id]);return true;},sessionStore:{read:async()=>({screenMessageId:101})},store:{
+   async requeueRetiredScreens(owner,limit){assert.equal(limit,5);calls.push(['requeue',owner]);pending=true;},
+   async due(){return pending?[{owner:42,id:99,kind:'screen'},{owner:42,id:101,kind:'screen'}]:[];},
+   async mark(row,status){assert.equal(row.id,99);assert.equal(status,'removed');}
+  }});
+  await svc.sweep();
+  assert.deepEqual(calls,enabled?[['requeue',null],['deleteMessage',99]]:[]);
+ }
+});
+test('retired-screen SQL is bounded and excludes active screens, active anchors, input and payment history',async()=>{
+ let sql,args;const store=createPostgresDmCleanupStore({query:async(s,a)=>{sql=s;args=a;return {rowCount:1};}});
+ assert.equal(await store.requeueRetiredScreens(42,5),1);
+ assert.deepEqual(args,[42,5]);assert.match(sql,/status='retired'/);assert.match(sql,/kind IN \('screen','aux'\)/);
+ assert.match(sql,/screen_message_id=d.message_id OR s.screen_message_id=d.anchor_id/);
+ assert.match(sql,/attempts<5/);assert.match(sql,/LIMIT \$2 FOR UPDATE OF d SKIP LOCKED/);
+ await assert.rejects(()=>store.requeueRetiredScreens(42,6),/SCOPE_INVALID/);
 });

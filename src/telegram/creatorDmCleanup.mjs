@@ -42,6 +42,23 @@ export function createPostgresDmCleanupStore(pool){
     await c.query('COMMIT');
    }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}finally{c.release();}
   },
+  async requeueRetiredScreens(owner=null,limit=5){
+   if((owner!==null&&!positive(owner))||!Number.isSafeInteger(limit)||limit<1||limit>5)throw Error('DM_CLEANUP_RETRY_SCOPE_INVALID');
+   // Only already-retired, exact editor/aux IDs with a known lifecycle row.
+   // Do not resurrect user input, commands, payments, current screens or
+   // aux messages anchored to the current screen. At most five attempts.
+   const r=await pool.query(`WITH retry AS (
+    SELECT d.owner_user_id,d.message_id FROM videobot_creator_dm_cleanup d
+    WHERE d.status='retired' AND d.kind IN ('screen','aux') AND d.attempts<5
+      AND d.next_attempt_at<=NOW() AND ($1::bigint IS NULL OR d.owner_user_id=$1)
+      AND NOT EXISTS (SELECT 1 FROM videobot_creator_sessions s WHERE s.owner_user_id=d.owner_user_id AND
+        (s.screen_message_id=d.message_id OR s.screen_message_id=d.anchor_id))
+    ORDER BY d.next_attempt_at,d.owner_user_id,d.message_id LIMIT $2 FOR UPDATE OF d SKIP LOCKED
+   ) UPDATE videobot_creator_dm_cleanup d SET status='pending',next_attempt_at=NOW(),updated_at=NOW()
+   FROM retry WHERE d.owner_user_id=retry.owner_user_id AND d.message_id=retry.message_id AND d.status='retired'
+   RETURNING d.message_id`,[owner,limit]);
+   return r.rowCount??0;
+  },
   async due(owner=null,limit=5){
    const r=await pool.query("SELECT owner_user_id,message_id,kind,attempts FROM videobot_creator_dm_cleanup WHERE status='pending' AND next_attempt_at<=NOW() AND ($1::bigint IS NULL OR owner_user_id=$1) ORDER BY CASE WHEN kind='command' THEN 0 ELSE 1 END,next_attempt_at LIMIT $2",[owner,limit]);
    return r.rows.map(x=>({owner:Number(x.owner_user_id),id:Number(x.message_id),kind:x.kind,attempts:Number(x.attempts)}));
@@ -51,7 +68,7 @@ export function createPostgresDmCleanupStore(pool){
   }
  };
 }
-export function createCreatorDmCleanup({api,store,sessionStore}){
+export function createCreatorDmCleanup({api,store,sessionStore,verifiedLongAgeMutation=false}){
  const busy=new Set();
  // Only a preview we actually sent/edited in this runtime can be reused.
  // Bounded cache, not a second session owner. A restart falls back to a fresh preview.
@@ -108,6 +125,7 @@ export function createCreatorDmCleanup({api,store,sessionStore}){
  function sweep(owner=null){
   if(sweepInFlight)return sweepInFlight;
   sweepInFlight=(async()=>{
+   if(verifiedLongAgeMutation===true&&typeof store.requeueRetiredScreens==='function')await store.requeueRetiredScreens(owner,5);
    const rows=await store.due(owner);
    let removed=0;
    for(const row of rows){

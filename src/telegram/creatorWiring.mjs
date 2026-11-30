@@ -46,7 +46,7 @@ import {join} from 'node:path';
 export function createVideoBotSourceModule({
   pool,telegramApi,screenTransport,gateOwner,mediaPorts,webhookSecret,
   mediaRun,mediaWorkRoot=null,storageApproved=false,botToken,verifyPrivateMediaStore,fetchImpl,
-  stickerShopBaseUrl=null,termsUrl=''
+  stickerShopBaseUrl=null,termsUrl='',verifiedLongAgeMutation=false
 }={}) {
   if(typeof pool?.query!=='function'||typeof telegramApi!=='function'||
       (screenTransport!=null&&typeof screenTransport?.show!=='function')||!gateOwner||
@@ -67,7 +67,7 @@ export function createVideoBotSourceModule({
     })
   };
   const sessionStore=createPostgresCreatorSessionStore(pool);
-  const dmCleanup=createCreatorDmCleanup({api:telegramApi,store:createPostgresDmCleanupStore(pool),sessionStore});
+  const dmCleanup=createCreatorDmCleanup({api:telegramApi,store:createPostgresDmCleanupStore(pool),sessionStore,verifiedLongAgeMutation});
   const screen=dmCleanup.wrap(rawScreen);
   const listingStore=createPublishedVideoMetadataStore({pool,telegramApi,getVerifiedVideoTopic:gateOwner.getVerifiedVideoTopic});
   const receiptStore=createPostgresPostingReceiptStore(pool);
