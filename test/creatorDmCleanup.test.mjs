@@ -57,3 +57,37 @@ test('private media preview uses a new message, never converts an old screen wit
  assert.equal(f.records.get('42:102').status,'current');
  assert.equal(f.calls.some(x=>x[1]===102),false);
 });
+
+test('confirmed protected sticker preview edits in place; text transitions invalidate reuse',async()=>{
+ const f=fixture(), seen=[];let next=102;
+ const screen=f.svc.wrap({show:async(owner,previous,panel)=>{
+  seen.push([previous,panel.editStickerSalePreview]);
+  return {messageId:previous??next++};
+ }});
+ const panel={text:'preview',stickerSalePreview:{type:'photo',bytes:new Uint8Array([1])},editStickerSalePreview:true};
+ const first=await screen.show(42,101,panel);
+ f.setActive(first.messageId);
+ const second=await screen.show(42,first.messageId,panel);
+ assert.equal(second.messageId,first.messageId);
+ assert.deepEqual(seen,[[null,false],[102,true]]);
+ assert.equal(f.records.get('42:102').status,'current');
+ assert.equal(f.calls.some(x=>x[1]===102),false);
+ await screen.show(42,102,{text:'menu'});
+ const third=await screen.show(42,102,panel);
+ assert.notEqual(third.messageId,102);
+ assert.deepEqual(seen.at(-1),[null,false]);
+});
+test('unknown preview update is not followed by a second send or a retired active screen',async()=>{
+ const f=fixture();let calls=0;
+ const screen=f.svc.wrap({show:async(owner,previous,panel)=>{
+  calls++;
+  if(calls===1)return {messageId:102};
+  assert.equal(previous,102);
+  throw Error('STICKER_PREVIEW_EDIT_RESULT_UNKNOWN');
+ }});
+ const panel={text:'preview',stickerSalePreview:{type:'photo',bytes:new Uint8Array([1])},editStickerSalePreview:true};
+ await screen.show(42,101,panel);f.setActive(102);
+ await assert.rejects(()=>screen.show(42,102,panel),/UNKNOWN/);
+ assert.equal(calls,2);
+ assert.equal(f.records.get('42:102').status,'current');
+});

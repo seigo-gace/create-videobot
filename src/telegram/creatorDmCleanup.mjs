@@ -53,6 +53,10 @@ export function createPostgresDmCleanupStore(pool){
 }
 export function createCreatorDmCleanup({api,store,sessionStore}){
  const busy=new Set();
+ // Only a preview we actually sent/edited in this runtime can be reused.
+ // Bounded cache, not a second session owner. A restart falls back to a fresh preview.
+ const previewScreens=new Map();
+ function rememberPreview(owner,id){previewScreens.delete(owner);previewScreens.set(owner,id);if(previewScreens.size>1024)previewScreens.delete(previewScreens.keys().next().value);}
  const absent=e=>e?.message==='DM_MESSAGE_ALREADY_ABSENT';
  const expired=e=>e?.message==='DM_MESSAGE_DELETE_FORBIDDEN';
  async function clean(row){
@@ -129,7 +133,10 @@ export function createCreatorDmCleanup({api,store,sessionStore}){
    // Media previews are new private editor messages, not a conversion of
    // a potentially days-old text/menu message. Telegram's deletion deadline
    // is based on the original send date, not edit_date.
-   const freshPreview=!!(actual.stickerSalePreview||actual.mediaPreview);
+   const reusableSticker=!!actual.stickerSalePreview&&actual.editStickerSalePreview===true&&
+     positive(previous)&&before===previous&&previewScreens.get(owner)===previous&&
+     await usable(previous);
+   const freshPreview=!!(actual.stickerSalePreview||actual.mediaPreview)&&!reusableSticker;
    const target=!freshPreview&&await usable(previous)?previous:null;
    if(freshPreview)actual.editStickerSalePreview=false;
    if(!await usable(actual.albumMessageId))delete actual.albumMessageId;
@@ -137,6 +144,8 @@ export function createCreatorDmCleanup({api,store,sessionStore}){
    const result=await transport.show(owner,target,actual);
    if(!positive(result?.messageId))throw Error('DM_SCREEN_RESULT_UNKNOWN');
    await store.activate(owner,result.messageId,positive(previous)?previous:before,actual.albumMessageId??actual.replyToMessageId??null);
+   if(actual.stickerSalePreview)rememberPreview(owner,result.messageId);
+   else previewScreens.delete(owner);
    for(const row of await store.due(owner)){
     if(row.id===result.messageId)continue;
     if(typeof store.status==='function'&&await store.status(row.owner,row.id)!=='pending')continue;
