@@ -144,8 +144,9 @@ export function createPostgresListingStore(pool) {
     async updatePublishedMetadata(owner,id,expectedRevision,draft) {
       ownerId(owner);listingId(id);revisionNumber(expectedRevision);
       if(!draft?.publishedEdit||!draft.title?.trim()||draft.title.length>128||/[\r\n]/.test(draft.title)||typeof draft.description!=='string'||draft.description.length>800||
-         !Array.isArray(draft.dirtyFields)||draft.dirtyFields.some(f=>!['title','description'].includes(f)))throw Error('PUBLISHED_METADATA_INVALID');
-      const r=await pool.query("UPDATE videobot_listings SET title=$4,description=$5,revision=revision+1,updated_at=NOW() WHERE seller_user_id=$1 AND listing_id=$2 AND revision=$3 AND status IN ('published','paused') RETURNING *",[owner,id,expectedRevision,draft.title,draft.description]);
+         !Array.isArray(draft.dirtyFields)||draft.dirtyFields.some(f=>!['title','description','price'].includes(f)))throw Error('PUBLISHED_METADATA_INVALID');
+      if(!Number.isSafeInteger(draft.priceStars)||draft.priceStars<1||draft.priceStars>25000||!['preset','custom'].includes(draft.priceMode))throw Error('PUBLISHED_METADATA_INVALID');
+      const r=await pool.query("UPDATE videobot_listings SET title=$4,description=$5,price_stars=$6,price_mode=$7,revision=revision+1,updated_at=NOW() WHERE seller_user_id=$1 AND listing_id=$2 AND revision=$3 AND status IN ('published','paused') RETURNING *",[owner,id,expectedRevision,draft.title,draft.description,draft.priceStars,draft.priceMode]);
       if(r?.rowCount!==1)throw Error('PUBLISHED_EDIT_STALE');
       return recordToListing(r.rows[0]);
     },

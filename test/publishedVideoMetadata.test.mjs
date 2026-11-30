@@ -32,7 +32,7 @@ test('native paid caption preserves price and media, not a new send',()=>{
  assert.equal(v.method,'editMessageCaption');
  assert.equal(v.check({caption:v.params.caption,paid_media:{star_count:50,paid_media:[{}]}}),true);
 });
-function fixture({bad=false,uncertain=false}={}){
+function fixture({bad=false,uncertain=false,dbReject=false}={}){
  const calls=[];
  const row={listing_id:'fixture',seller_user_id:123,revision:4,status:'published',title:'old',description:'old',price_stars:50,price_mode:'preset',thumbnail_file_id:'synthetic_photo_1',second_thumbnail_file_id:'synthetic_photo_2',sample_file_id:'synthetic_sample',sample_duration_seconds:60,paid_video_file_id:'synthetic_paid'};
  const c={release(){calls.push('release')},async query(s,args){
@@ -40,7 +40,7 @@ function fixture({bad=false,uncertain=false}={}){
   if(s.startsWith('SELECT 1 FROM videobot_listings')){calls.push('lock');return {rowCount:1};}
   if(s.startsWith('SELECT l.*'))return {rows:[row]};
   if(s.startsWith('SELECT delivery_key'))return {rowCount:1,rows:[receipt]};
-  if(s.startsWith('UPDATE videobot_listings')){calls.push('db-update');return {rowCount:1,rows:[{...row,title:args[3],description:args[4],revision:5}]};}
+  if(s.startsWith('UPDATE videobot_listings')){calls.push('db-update');if(dbReject)throw Error('PUBLISHED_METADATA_INVALID');assert.equal(args[5],50);assert.equal(args[6],'preset');return {rowCount:1,rows:[{...row,title:args[3],description:args[4],price_stars:args[5],price_mode:args[6],revision:5}]};}
   throw Error('unexpected SQL');
  }};
  const store=createPublishedVideoMetadataStore({pool:{query:c.query,connect:async()=>c},getVerifiedVideoTopic:async()=>topic,telegramApi:async(method,params)=>{
@@ -50,13 +50,18 @@ function fixture({bad=false,uncertain=false}={}){
  }});
  return {store,calls};
 }
-test('public edit confirmation precedes committed metadata, exact revision lock',async()=>{
+test('metadata validation precedes public edit and commit requires confirmation',async()=>{
  const f=fixture();const r=await f.store.updatePublishedMetadata(123,'fixture',4,draft);
- assert.equal(r.title,draft.title);assert.deepEqual(f.calls,['BEGIN','lock','getMe','editMessageText','db-update','COMMIT','release']);
+ assert.equal(r.title,draft.title);assert.deepEqual(f.calls,['BEGIN','lock','getMe','db-update','editMessageText','COMMIT','release']);
 });
-test('unconfirmed edit never claims success or writes new metadata',async()=>{
+test('unconfirmed edit rolls back uncommitted metadata',async()=>{
  for(const opts of [{bad:true},{uncertain:true}]){
   const f=fixture(opts);await assert.rejects(()=>f.store.updatePublishedMetadata(123,'fixture',4,draft));
-  assert.deepEqual(f.calls,['BEGIN','lock','getMe','editMessageText','ROLLBACK','release']);
+  assert.deepEqual(f.calls,['BEGIN','lock','getMe','db-update','editMessageText','ROLLBACK','release']);
  }
+});
+
+test('deployed adapter rejects invalid input before Telegram edit, retaining existing price contract',async()=>{
+ const f=fixture({dbReject:true});await assert.rejects(()=>f.store.updatePublishedMetadata(123,'fixture',4,draft),/PUBLISHED_METADATA_INVALID/);
+ assert.deepEqual(f.calls,['BEGIN','lock','getMe','db-update','ROLLBACK','release']);
 });

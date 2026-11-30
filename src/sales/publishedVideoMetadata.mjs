@@ -61,7 +61,7 @@ export function createPublishedVideoMetadataStore({pool,telegramApi,getVerifiedV
   if(!pos(owner)||!idOk(id)||!pos(expectedRevision)||!draft?.publishedEdit||
      typeof draft.title!=='string'||!draft.title.trim()||draft.title.length>128||/[\r\n]/.test(draft.title)||
      typeof draft.description!=='string'||draft.description.length>800||
-     !Array.isArray(draft.dirtyFields)||draft.dirtyFields.some(x=>!['title','description'].includes(x)))fail();
+     !Array.isArray(draft.dirtyFields)||draft.dirtyFields.some(x=>!['title','description','price','priceStars','priceMode'].includes(x)))fail();
   if(typeof pool.connect!=='function'||typeof telegramApi!=='function'||typeof getVerifiedVideoTopic!=='function')fail();
   const c=await pool.connect();
   try{
@@ -72,12 +72,26 @@ export function createPublishedVideoMetadataStore({pool,telegramApi,getVerifiedV
    if(lock.rowCount!==1)fail();
    const local=createPostgresListingStore(c),listing=await local.getOwned(owner,id);
    if(!listing||listing.revision!==expectedRevision||listing.sellerId!==String(owner))fail();
+   const priceChanged=draft.dirtyFields.some(x=>['price','priceStars','priceMode'].includes(x));
+   const price=priceChanged?draft.priceStars:listing.priceStars;
+   const priceMode=priceChanged?draft.priceMode:listing.priceMode;
+   if(!pos(price)||price>25000||!['preset','custom'].includes(priceMode))fail();
+   const next={...draft,priceStars:price,priceMode,
+     dirtyFields:draft.dirtyFields.map(x=>['priceStars','priceMode'].includes(x)?'price':x)};
+   // Keep all assets and the old sale identity. Validate the existing DB adapter
+   // within the transaction before any Telegram side effect, commit only on ACK.
+   let plan=null,topic=null,bot=null;
    if(listing.status==='published'){
     const q=await c.query("SELECT delivery_key,revision,topic_id,status,sale_mode,free_message_ids,paid_message_id FROM videobot_post_receipts WHERE listing_id=$1 AND status IN ('sent','sending','needs_reconcile') FOR UPDATE",[id]);
     if(q.rowCount!==1||q.rows[0]?.status!=='sent')fail();
-    const topic=await getVerifiedVideoTopic({purpose:'video_sale',sellerId:String(owner),listingId:id});
-    const bot=await telegramApi('getMe',{});
-    const plan=buildPublishedMetadataEdit({listing,draft,receipt:q.rows[0],topic,bot});
+    if(priceChanged&&q.rows[0].sale_mode!=='invoice'&&price!==listing.priceStars)fail();
+    topic=await getVerifiedVideoTopic({purpose:'video_sale',sellerId:String(owner),listingId:id});
+    bot=await telegramApi('getMe',{});
+    plan=buildPublishedMetadataEdit({listing:{...listing,priceStars:price},draft:next,receipt:q.rows[0],topic,bot});
+   }else if(listing.status!=='paused')fail();
+   const saved=await local.updatePublishedMetadata(owner,id,expectedRevision,next);
+   if(saved.title!==next.title||saved.description!==next.description||saved.priceStars!==price)fail();
+   if(plan){
     let ack;
     try{ack=await telegramApi(plan.method,plan.params);}
     catch(e){if(e?.message!=='message is not modified')throw e;ack={alreadyCurrent:true};}
@@ -87,8 +101,7 @@ export function createPublishedVideoMetadataStore({pool,telegramApi,getVerifiedV
       (ack?.message_id!==plan.params.message_id||ack?.chat?.id!==topic.chatId||
        (ack?.message_thread_id!=null&&ack.message_thread_id!==topic.threadId)||
        ack?.from?.id!==bot.id||!plan.check(ack)))fail();
-   }else if(listing.status!=='paused')fail();
-   const saved=await local.updatePublishedMetadata(owner,id,expectedRevision,draft);
+   }
    await c.query('COMMIT');return saved;
   }catch(e){await c.query('ROLLBACK').catch(()=>{});throw e;}
   finally{c.release();}
