@@ -38,3 +38,9 @@ test('all menu features share one active screen and retry deletion of old screen
  assert.equal(f.calls.some(x=>x[1]===103),false);
  assert.deepEqual([...f.records.values()].filter(x=>x.status==='current').map(x=>x.id),[103]);
 });
+
+test('Telegram bot_command entities are removed without interpreting ordinary slash-containing text as commands',()=>{
+ const m=command.message;
+ assert.deepEqual(startInput({message:{...m,text:'/help',entities:[{type:'bot_command',offset:0,length:5}]}}),{owner:42,id:99});
+ assert.equal(startInput({message:{...m,text:'/example/file.txt',entities:[]}}),null);
+});

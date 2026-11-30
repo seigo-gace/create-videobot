@@ -138,8 +138,12 @@ export function createCreatorBotUpdateHandler(options={}) {
       throw error;
     }
     if(creatorResult?.handled)return creatorResult;
-    if(update?.callback_query?.data?.startsWith('menu:'))
+    if(update?.callback_query?.data?.startsWith('menu:')){
+      // The composed runtime has one menu owner. Never fall through to
+      // legacy direct sends/edits that are not registered in the lifecycle.
+      if(options.dmCleanup){await options.api('answerCallbackQuery',{callback_query_id:update.callback_query.id});return {handled:true,staleButton:true};}
       return handleMenuUpdate({api:options.api,update});
+    }
     return {handled:false};
   }
   return async function handleCreatorBotUpdate(update){
@@ -147,7 +151,7 @@ export function createCreatorBotUpdateHandler(options={}) {
     // Telegram creates an incoming /start for text deep links. Never ask the
     // user to type it, and clean it even for stale links or failed navigation.
     const cleanup=m?.chat?.type==='private'&&Number.isSafeInteger(m.chat.id)&&m.chat.id>0&&m.from?.id===m.chat.id&&Number.isSafeInteger(m.message_id)&&m.message_id>0&&/^\/start(?:@[A-Za-z0-9_]+)?(?:\s|$)/.test(String(m.text??'').trim());
-    if(cleanup&&options.dmCleanup){
+    if(options.dmCleanup){
       await options.dmCleanup.consumeCommand(update);
       return route(update);
     }

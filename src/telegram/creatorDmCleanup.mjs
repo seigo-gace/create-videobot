@@ -4,11 +4,18 @@ const positive=x=>Number.isSafeInteger(x)&&x>0;
 export function startInput(update){
  const m=update?.message;
  if(m?.chat?.type!=='private'||!positive(m.chat.id)||m.from?.id!==m.chat.id||
-   !positive(m.message_id)||m.successful_payment||!/^\/start(?:@[A-Za-z0-9_]+)?(?:\s|$)/.test(String(m.text??'').trim()))return null;
+   !positive(m.message_id)||m.successful_payment)return null;
+ const txt=String(m.text??'').trim();
+ const command=/^\/start(?:@[A-Za-z0-9_]+)?(?:\s|$)/.test(txt)||
+  (m.entities??[]).some(e=>e.type==='bot_command'&&e.offset===0);
+ if(!command)return null;
  return {owner:m.chat.id,id:m.message_id};
 }
 export function createPostgresDmCleanupStore(pool){
  return {
+  async status(owner,id){
+   const r=await pool.query('SELECT status FROM videobot_creator_dm_cleanup WHERE owner_user_id=$1 AND message_id=$2',[owner,id]);return r.rows?.[0]?.status??null;
+  },
   async rememberCommand(owner,id){
    const r=await pool.query("INSERT INTO videobot_creator_dm_cleanup(owner_user_id,message_id,kind,status) VALUES($1,$2,'command','pending') ON CONFLICT(owner_user_id,message_id) DO UPDATE SET updated_at=NOW() WHERE videobot_creator_dm_cleanup.kind='command' RETURNING status",[owner,id]);
    if(r.rowCount!==1)throw Error('DM_COMMAND_IDENTITY_CONFLICT');
@@ -104,6 +111,7 @@ export function createCreatorDmCleanup({api,store,sessionStore}){
     // defer background cleanup; explicit show() retirement follows its
     // new-message receipt instead.
     if(row.kind==='screen'&&(await sessionStore.read(row.owner))?.screenMessageId===row.id)continue;
+    if(typeof store.status==='function'&&await store.status(row.owner,row.id)!=='pending')continue;
     if(await clean(row))removed++;
    }
    return {removed,attempted:rows.length};
@@ -114,11 +122,19 @@ export function createCreatorDmCleanup({api,store,sessionStore}){
   return {async show(owner,previous,panel){
    const before=(await sessionStore.read(owner))?.screenMessageId??null;
    // The raw transport never owns retirement when the lifecycle is active.
-   const result=await transport.show(owner,previous,{...panel,retainPrevious:true});
+   const actual={...panel,retainPrevious:true};
+   // A retired album or menu can never be resurrected by an old draft
+   // reference. Unknown legacy IDs may be tried once; exact tombstones may not.
+   const usable=async id=>!positive(id)||typeof store.status!=='function'||[null,'current'].includes(await store.status(owner,id));
+   const target=await usable(previous)?previous:null;
+   if(!await usable(actual.albumMessageId))delete actual.albumMessageId;
+   if(!await usable(actual.replyToMessageId))delete actual.replyToMessageId;
+   const result=await transport.show(owner,target,actual);
    if(!positive(result?.messageId))throw Error('DM_SCREEN_RESULT_UNKNOWN');
-   await store.activate(owner,result.messageId,positive(previous)?previous:before,panel.albumMessageId??panel.replyToMessageId??null);
+   await store.activate(owner,result.messageId,positive(previous)?previous:before,actual.albumMessageId??actual.replyToMessageId??null);
    for(const row of await store.due(owner)){
-    if(row.kind==='screen'&&row.id===result.messageId)continue;
+    if(row.id===result.messageId)continue;
+    if(typeof store.status==='function'&&await store.status(row.owner,row.id)!=='pending')continue;
     await clean(row);
    }
    return result;

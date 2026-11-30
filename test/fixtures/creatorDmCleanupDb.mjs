@@ -6,8 +6,9 @@ export function createCleanupFixture(){
  return {rows,query(sql,args=[]){
   const [owner,id,third,fourth]=args;
   if(['BEGIN','COMMIT','ROLLBACK'].includes(sql)||sql.startsWith('SELECT pg_advisory_xact_lock'))return result([]);
-  if(!sql.includes('videobot_creator_dm_cleanup'))return null;
+  if(sql.startsWith('SELECT to_regclass')||!sql.includes('videobot_creator_dm_cleanup'))return null;
   const row=rows.get(key(owner,id));
+  if(sql.startsWith('SELECT status FROM videobot_creator_dm_cleanup'))return result(row?[{status:row.status}]:[]);
   if(sql.startsWith('INSERT')&&sql.includes("'command','pending'")){
    if(row&&row.kind!=='command')return result([]);
    if(!row)rows.set(key(owner,id),{owner_user_id:owner,message_id:id,kind:'command',status:'pending',attempts:0});
