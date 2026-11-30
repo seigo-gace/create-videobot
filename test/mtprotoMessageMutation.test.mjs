@@ -57,3 +57,24 @@ test('login uses bot token, disables updates, rejects another identity and close
 test('stale server readback after write is an unknown result, never reported as success',async()=>{const h=harness();h.client.editMessage=async()=>{};await assert.rejects(h.mutate('editMessageText',{chat_id:45,message_id:8,text:'new'}),/MTProto message mutation failed/);});
 
 test('existing preview size and format validation is preserved',async()=>{const h=harness();for(const [type,n] of [['photo',0],['photo',1500001],['video',1]]){await assert.rejects(h.mutate('editMessageMedia',{chat_id:45,message_id:8,media:{type,media:'attach://sticker_preview'},sticker_preview_bytes:new Uint8Array(n)}),/STICKER_PREVIEW_UPLOAD_INVALID/);}assert.equal(h.calls.filter(c=>c[0]==='edit').length,0);});
+
+test('real mtcute 0.32.8 TL representation preserves colored URL, callback and copy buttons',async()=>{
+ const {BotKeyboard,thtml}=await import('@mtcute/node');
+ let current=msg();const writes=[];
+ const client={getMessagesUnsafe:async()=>[current],editMessage:async p=>{
+  writes.push(p);
+  current={...current,text:typeof p.text==='string'?p.text:p.text.text,
+   raw:{replyMarkup:BotKeyboard._convertToTl(p.replyMarkup)}};
+ }};
+ const mutate=createMtprotoMessageMutation({client,botId:123,keyboard:BotKeyboard,media:{},parseHtml:thtml});
+ const reply_markup={inline_keyboard:[[{text:'open',url:'https://example.org',style:'primary'},
+  {text:'next',callback_data:'next',style:'danger'}],[{text:'copy',copy_text:{text:'175 80 40'},style:'success'}]]};
+ const out=await mutate('editMessageText',{chat_id:45,message_id:8,text:'<b>Heading</b>\n<code>175 80 40</code>',parse_mode:'HTML',reply_markup});
+ assert.deepEqual(out.reply_markup,reply_markup);
+ assert.equal(out.text,'Heading\n175 80 40');
+ assert.equal(writes[0].replyMarkup.buttons[0][0].style.bgPrimary,true);
+ // A readback that loses the requested color must be rejected without retry.
+ client.editMessage=async p=>{writes.push(p);current={...current,raw:{replyMarkup:BotKeyboard._convertToTl(p.replyMarkup)}};delete current.raw.replyMarkup.rows[0].buttons[0].style;};
+ await assert.rejects(mutate('editMessageText',{chat_id:45,message_id:8,text:'Heading\n175 80 40',reply_markup}),/MTProto message mutation failed/);
+ assert.equal(writes.length,2);
+});

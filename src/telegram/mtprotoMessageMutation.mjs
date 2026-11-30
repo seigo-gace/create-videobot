@@ -7,15 +7,36 @@ const bytes=x=>x instanceof Uint8Array;
 function rpcCode(e){return typeof e?.text==='string'?e.text:typeof e?.errorMessage==='string'?e.errorMessage:e?.message}
 function ownMessage(m,chat,id){return m&&m.id===id&&m.chat?.id===chat}
 function assertKeys(o,keys){if(!o||typeof o!=='object'||Array.isArray(o)||Object.keys(o).some(k=>!keys.includes(k)))throw failure()}
+const styles={primary:'bgPrimary',success:'bgSuccess',danger:'bgDanger'};
+function styleOf(raw){
+ if(!raw)return undefined;
+ if(raw._!=='keyboardButtonStyle'||raw.icon!==undefined)throw failure();
+ const active=Object.entries(styles).filter(([,k])=>raw[k]===true);
+ if(active.length>1)throw failure();
+ return active[0]?.[0];
+}
+function buttonOf(b){
+ // mtcute 0.32.8 uses keyboardInlineButton/type; retain the old
+ // representation for previously recorded fixtures and compatibility.
+ const action=b._==='keyboardInlineButton'?b.type:b;
+ const style=styleOf(b.style);
+ const out={text:b.text,...(style?{style}:{})};
+ if(typeof b.text!=='string'||!action)throw failure();
+ if(['keyboardButtonUrl','inlineButtonTypeUrl'].includes(action._)&&typeof action.url==='string')return {...out,url:action.url};
+ if(['keyboardButtonCallback','inlineButtonTypeCallback'].includes(action._)&&bytes(action.data)&&!action.requiresPassword)
+  return {...out,callback_data:Buffer.from(action.data).toString('utf8')};
+ if(['keyboardButtonCopy','inlineButtonTypeCopy'].includes(action._)&&typeof action.copyText==='string')
+  return {...out,copy_text:{text:action.copyText}};
+ throw failure();
+}
 function markupOf(m){
  const raw=m.raw?.replyMarkup;
  if(!raw)return undefined;
  if(raw._!=='replyInlineMarkup')throw failure();
- return {inline_keyboard:raw.rows.map(row=>row.buttons.map(b=>{
-  if(b._==='keyboardButtonUrl')return {text:b.text,url:b.url};
-  if(b._==='keyboardButtonCallback'&&bytes(b.data))return {text:b.text,callback_data:Buffer.from(b.data).toString('utf8')};
-  throw failure();
- }))};
+ return {inline_keyboard:raw.rows.map(row=>row.buttons.map(buttonOf))};
+}
+function buttonKey(b){
+ return [b.text,b.url??null,b.callback_data??null,b.copy_text?.text??null,b.style??null];
 }
 function resultOf(m,caption){
  const header=m.raw?.replyTo;
@@ -52,9 +73,25 @@ function inputMarkup(markup,keyboard){
  return keyboard.inline(markup.inline_keyboard.map(row=>{
   if(!Array.isArray(row))throw failure();
   return row.map(b=>{
-   assertKeys(b,['text','url','callback_data']);
-   if(typeof b.text!=='string'||(typeof b.url==='string')===(typeof b.callback_data==='string'))throw failure();
-   return typeof b.url==='string'?keyboard.url(b.text,b.url):keyboard.callback(b.text,b.callback_data);
+   assertKeys(b,['text','url','callback_data','copy_text','style']);
+   const kinds=[b.url!==undefined,b.callback_data!==undefined,b.copy_text!==undefined].filter(Boolean);
+   if(typeof b.text!=='string'||kinds.length!==1)throw failure();
+   let options;
+   if(b.style!==undefined){
+    if(!Object.hasOwn(styles,b.style))throw failure();
+    options={style:{[styles[b.style]]:true}};
+   }
+   if(b.url!==undefined){
+    if(typeof b.url!=='string')throw failure();
+    return keyboard.url(b.text,b.url,options);
+   }
+   if(b.callback_data!==undefined){
+    if(typeof b.callback_data!=='string')throw failure();
+    return keyboard.callback(b.text,b.callback_data,options);
+   }
+   assertKeys(b.copy_text,['text']);
+   if(typeof b.copy_text.text!=='string'||typeof keyboard.copy!=='function')throw failure();
+   return keyboard.copy({text:b.text,copyText:b.copy_text.text,...options});
   });
  }));
 }
@@ -122,7 +159,7 @@ export function createMtprotoMessageMutation({client,botId,keyboard,media,parseH
    if(expected!==undefined && verified.text!==(typeof expected==='string'?expected:expected.text))throw failure();
    const expectedRows=p.reply_markup?.inline_keyboard??[];
    const actualRows=actual.reply_markup?.inline_keyboard??[];
-   if(JSON.stringify(expectedRows.map(row=>row.map(b=>[b.text,b.url??null,b.callback_data??null])))!==JSON.stringify(actualRows.map(row=>row.map(b=>[b.text,b.url??null,b.callback_data??null]))))throw failure();
+   if(JSON.stringify(expectedRows.map(row=>row.map(buttonKey)))!==JSON.stringify(actualRows.map(row=>row.map(buttonKey))))throw failure();
    if(method==='editMessageMedia'&&(!actual[p.media.type]||(p.media.has_spoiler!==undefined&&Boolean(verified.media?.hasSpoiler)!==p.media.has_spoiler)))throw failure();
    return actual;
   }catch(e){
