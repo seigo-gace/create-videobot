@@ -13,9 +13,9 @@ const desc=(p,receipt)=>{
  const legacy='🎨 '+p.title+'\n⭐ '+Number(p.price_stars)+' Stars · '+n+'個';
  const text=String(receipt??'');
  for(const prefix of [first,legacy]){if(text===prefix)return '';if(text.startsWith(prefix+'\n'))return text.slice(prefix.length+1);}
- return '';
+ return null;
 };
-const saleSql="SELECT p.*,t.status AS post_status,t.display_text,t.telegram_message_id FROM videobot_sticker_products p LEFT JOIN videobot_sticker_topic_posts t ON t.product_id=p.product_id WHERE p.pack_name=$1 AND p.seller_user_id=$2 AND (p.status='published' OR t.status IN ('sent','sending','needs_reconcile')) ORDER BY CASE WHEN t.status IN ('sent','sending','needs_reconcile') THEN 0 ELSE 1 END,p.version DESC";
+const saleSql="SELECT p.*,t.status AS post_status,t.display_text,t.telegram_message_id FROM videobot_sticker_products p LEFT JOIN videobot_sticker_topic_posts t ON t.product_id=p.product_id WHERE p.pack_name=$1 AND p.seller_user_id=$2 ORDER BY CASE WHEN t.status IN ('sent','sending','needs_reconcile') THEN 0 WHEN p.status='published' THEN 1 ELSE 2 END,p.version DESC";
 export function createStickerPackCatalog({pool,inventory,api}){
  return {
   async list(owner,kind,page){
@@ -32,11 +32,11 @@ export function createStickerPackCatalog({pool,inventory,api}){
    const posts=q.rows.filter(x=>['sent','sending','needs_reconcile'].includes(x.post_status));
    // Never pick an arbitrary post when legacy duplicate publication is present.
    const p=posts[0]??q.rows[0]??null;
-   const rows=setItems(set);
-   return {kind,packName,title:set.title,description:desc(p,p?.display_text),price:p?Number(p.price_stars):null,
-    productId:p?.product_id??null,postStatus:p?.post_status??null,saleStatus:p?.status??'unposted',
-    saleConflict:posts.length>1||q.rows.filter(x=>x.status==='published').length>1||['sending','needs_reconcile'].includes(p?.post_status),
-    accepted:!!p?.fee_terms_accepted_at,baseTitle:set.title,baseItems:rows,items:rows.map(x=>({...x}))};
+   const rows=setItems(set),description=p?.post_status==='sent'?desc(p,p.display_text):'';
+   return {kind,packName,title:set.title,description:description??'',price:p?Number(p.price_stars):null,
+    productId:p?.product_id??null,postStatus:p?.post_status??null,saleStatus:p?.post_status==='sent'&&p.status==='published'?'published':p?.status==='paused'?'paused':'unposted',
+    saleConflict:description===null||posts.length>1||q.rows.filter(x=>x.status==='published').length>1||['sending','needs_reconcile'].includes(p?.post_status),
+    accepted:!!p?.seller_terms_accepted_at,termsVersion:p?.seller_terms_version??null,termsUrl:p?.seller_terms_url??null,termsAcceptedAt:p?.seller_terms_accepted_at??null,baseTitle:set.title,baseItems:rows,items:rows.map(x=>({...x}))};
   }
  };
 }
@@ -77,7 +77,7 @@ export function createStickerPackAggregate({pool,api,inventory,salesStore,topicP
    if(!topicPublisher)throw refusal('投稿先を確認できません。');
    if(draft.saleConflict)throw refusal('既存投稿の状態を確定できません。重複投稿防止のため処理を開始していません。');
    if(!['create','change','delete'].includes(p.mode)||!['regular','custom_emoji'].includes(draft.kind))throw refusal('パックの種類を確認できません。');
-   if(p.mode!=='delete'&&(!draft.accepted||!draft.title||!Number.isSafeInteger(draft.price)||draft.price<1||draft.price>25000||!draft.items.length||draft.items.length>(draft.kind==='regular'?120:200)))throw refusal('登録内容を確認してください。');
+   if(p.mode!=='delete'&&(!draft.accepted||!draft.termsVersion||!draft.termsUrl||!draft.termsAcceptedAt||!draft.title||!Number.isSafeInteger(draft.price)||draft.price<1||draft.price>25000||!draft.items.length||draft.items.length>(draft.kind==='regular'?120:200)))throw refusal('登録内容を確認してください。');
    const topic=await gateOwner.getVerifiedStickerTopic({sellerId:owner,purpose:'sticker'});
    if(!topic||await gateOwner.verifyMembership({sellerId:String(owner),chatId:topic.chatId})!==true||
       await gateOwner.verifyRelease({purpose:'sticker',chatId:topic.chatId,threadId:topic.threadId})!==true)throw refusal('投稿先または参加権限を確認できません。');
@@ -173,14 +173,14 @@ export function createStickerPackAggregate({pool,api,inventory,salesStore,topicP
     const old=draft.productId;
     const previous=old?await salesStore.getPublished(old):null;
     // Description-only updates need not mint a new product or invoice.
-    const same=previous&&Number(previous.price_stars)===draft.price&&previous.title===draft.title&&
+    const same=previous&&previous.seller_terms_version===draft.termsVersion&&previous.seller_terms_url===draft.termsUrl&&previous.seller_terms_accepted_at&&Number(previous.price_stars)===draft.price&&previous.title===draft.title&&
       itemsOf(previous)?.length===set.stickers.length&&itemsOf(previous).every((x,i)=>x.file_unique_id===set.stickers[i].file_unique_id);
     if(same&&draft.postStatus==='sent'&&previous.status==='published'){
      const r=await topicPublisher.edit({sellerId:owner,productId:old,description:draft.description??'',retryKnownTarget:true});
      if(r?.verified!==true)throw Error('PACK_AGGREGATE_POST_EDIT_UNKNOWN');
     }else{
      const revision=!!(old&&draft.postStatus==='sent');
-     await salesStore.publish({sellerId:owner,packName:p.name,set,priceStars:draft.price,productId:p.productId,sellerFeeAccepted:true,initiallyPaused:revision});
+     await salesStore.publish({sellerId:owner,packName:p.name,set,priceStars:draft.price,productId:p.productId,sellerFeeAccepted:true,initiallyPaused:revision,sellerTerms:{version:draft.termsVersion,url:draft.termsUrl,acceptedAt:draft.termsAcceptedAt}});
      if(revision){
       const r=await topicPublisher.replaceVersion({sellerId:owner,oldProductId:old,productId:p.productId,description:draft.description??''});
       if(r?.verified!==true)throw Error('PACK_AGGREGATE_POST_REVISION_UNKNOWN');

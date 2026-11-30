@@ -90,8 +90,9 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
  const getItems=p=>typeof p.items==='string'?JSON.parse(p.items):p.items;
  const invoiceFor=async product=>{
    const receipt=await receiptStore.getPublic(product.product_id);
-   if(!receipt||!['sending','sent'].includes(receipt.status))throw Error('STICKER_PUBLIC_RECEIPT_REQUIRED');
+   if(!receipt||!['sending','sent','needs_reconcile'].includes(receipt.status))throw Error('STICKER_PUBLIC_RECEIPT_REQUIRED');
    if(receipt.public_invoice_url)return receipt.public_invoice_url;
+   if(receipt.status==='needs_reconcile')throw Error('STICKER_PUBLIC_INVOICE_RECONCILE_REQUIRED');
    const url=await telegramApi('createInvoiceLink',{title:product.title.slice(0,32),
      description:'ステッカーパック固定版の素材一式。支払いで購入条件に同意します。通常の自己都合返金なし（正当な異議申立てを除く）。',
      payload:'stkpub:'+product.product_id,currency:'XTR',prices:[{label:product.title.slice(0,32),amount:Number(product.price_stars)}]});

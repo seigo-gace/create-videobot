@@ -1,7 +1,8 @@
 import {randomBytes} from 'node:crypto';
 import {PRICE_PRESETS,parseCreatorStarsPrice} from './creatorUi.mjs';
 import {menuPage} from './menuPanel.mjs';
-import {managementFeeDisclosure} from '../sales/managementFee.mjs';
+import {splitStarsExact,formatTenths} from '../sales/managementFee.mjs';
+export const PACK_SELLER_TERMS_VERSION='pack-seller-20261130-v1';
 
 const nonce=()=>randomBytes(8).toString('hex');
 const kindName=k=>k==='custom_emoji'?'絵文字':'ステッカー';
@@ -64,7 +65,7 @@ export function stickerPackPanel(state,revision,{termsUrl=''}={}){
   field('説明',d.description,'description');
   field('収録素材',String(d.items?.length??0)+'個','items',!!d.items?.length);
   field('販売価格',d.price==null?'':d.price+' ⭐','price',d.price!=null);
-  if(d.packName){line('');line('状態：'+(d.saleStatus==='published'?'販売中':d.saleStatus==='paused'?'販売停止':'未投稿'));if(d.accepted)line('☑ 規約約款同意済み');}
+  if(d.packName){line('');line('状態：'+(d.saleStatus==='published'?'販売中':d.saleStatus==='paused'?'販売停止':'未投稿'));if(d.accepted&&d.termsVersion===PACK_SELLER_TERMS_VERSION&&d.termsUrl===termsUrl)line('☑ 規約約款同意済み');}
   line('');line(d.packName?'📝 編集方法':'📝 登録方法');
   line('変更したい項目の［編集］をタップしてください。');
   line(d.packName?'変更が終わったら［変更］を押してください。':'内容を確認したら［登録する］を押してください。');
@@ -102,7 +103,11 @@ export function stickerPackPanel(state,revision,{termsUrl=''}={}){
  case 'terms':
   line('📋 投稿前の規約・約款確認');line('');
   line('🎨 パック名：'+d.title);line('📦 収録数：'+d.items.length+'個');line('⭐ 販売価格：'+d.price+' Stars');line('');
-  line('💰 売上の内訳');line(managementFeeDisclosure(d.price));line('');
+  const fee=splitStarsExact(d.price);
+  line('💰 売上の内訳');line('運営管理費（30%）：'+formatTenths(fee.managementFeeTenths)+' Stars');
+  line('投稿者分（70%）：'+formatTenths(fee.creatorShareTenths)+' Stars（計算上）');
+  if(!fee.integralSettlementReady)line('※ 1 Star未満の精算端数の取扱いは未確定です。');
+  line('※ 実際の払出方法は未確定です。');line('');
   line('■ 投稿・販売に関する注意事項');
   line('・投稿者は、使用素材の著作権・肖像権など、公開および販売に必要な権利を有していることを保証します。');
   line('・無断転載、第三者の権利を侵害する素材、違法な素材の販売は禁止します。');
@@ -140,7 +145,8 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
   return {handled:true};
  }
  async function list(id,old,{kind=old?.packEditor?.kind??'regular',page=0,notice=''}={}){
-  const rows=await catalog.list(id,kind,page);
+  let rows=await catalog.list(id,kind,page);
+  if(page>0&&!rows.length){page--;rows=await catalog.list(id,kind,page);}
   return write(id,old,{view:'list',kind,page,rows:rows.slice(0,10),hasNext:rows.length>10,notice,error:'',draft:null,batch:[],pending:null});
  }
  async function home(id,old){
@@ -161,7 +167,7 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
     current=await write(id,current,{pending},{draw:false});
    }});
    if(result?.verified!==true)throw Error('PACK_EDITOR_RESULT_UNKNOWN');
-   return list(id,current,{notice:result.saleStopped?'✅ 販売を停止しました。購入済み素材を保持するためパックは残しています。':current.packEditor.pending.mode==='delete'?'✅ 削除が完了しました。':current.packEditor.pending.mode==='create'?'✅ 登録が完了しました。':'✅ 変更が完了しました。'});
+   return list(id,current,{page:current.packEditor.page??0,notice:result.saleStopped?'✅ 販売を停止しました。購入済み素材を保持するためパックは残しています。':current.packEditor.pending.mode==='delete'?'✅ 削除が完了しました。':current.packEditor.pending.mode==='create'?'✅ 登録が完了しました。':'✅ 変更が完了しました。'});
   }catch(error){
    // A preflight refusal is explicitly proven to precede any mutation.
    if(error?.beforeMutation===true&&!current.packEditor.pending.work&&current.packEditor.pending.step===0)
@@ -187,6 +193,15 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
    if(p.pending)return write(id,old,{view:'pending'});
    return list(id,old,{kind:kinds.includes(p.kind)?p.kind:'regular'});
   }
+  // Legacy unresolved receipts still go to their original owner. An obsolete
+  // ordinary creator keyboard enters the aggregate list, not an immediate write.
+  if(cb?.data?.startsWith('sticker:')&&!action){
+   await api('answerCallbackQuery',{callback_query_id:cb.id});
+   const m2=/\|r([1-9][0-9]*)$/.exec(cb.data);
+   if(!m2||Number(m2[1])!==old?.revision||m.message_id!==old?.screenMessageId)return {handled:true,stale:true};
+   if(p.pending)return write(id,old,{view:'pending'});
+   return list(id,old,{kind:kinds.includes(p.kind)?p.kind:'regular'});
+  }
   if(action){
    if(cb)await api('answerCallbackQuery',{callback_query_id:cb.id});
    if(!own(old)||Number(action[2])!==old.revision||cb&&m.message_id!==old.screenMessageId)return {handled:true,stale:true};
@@ -200,7 +215,7 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
     if(a==='new')return change({view:'name',draft:{kind:p.kind,title:'',description:'',price:null,items:[],packName:null}});
     if(/^open_[0-9]+$/.test(a)){
      const row=p.rows?.[Number(a.slice(5))];if(!row)return {handled:true,stale:true};
-     const data=await catalog.open(id,row.packName,p.kind);
+     const data=await catalog.open(id,row.packName,p.kind).catch(()=>null);
      if(!data)return list(id,old,{page:p.page,notice:'パックの状態を確認できません。'});
      return change({view:'editor',draft:data,batch:[],index:0});
     }
@@ -213,12 +228,12 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
     if(a==='items')return d.items.length?change({view:'items',itemOrigin:'items',index:0}):change({view:'add',batch:[],index:0});
     if(a==='save'){
      if(!validDraft(d))return change({error:'パック名・収録素材（1個以上）・販売価格を設定してください。'});
-     return d.packName&&d.accepted?commit(id,old,'change'):change({view:'terms'});
+     return d.packName&&d.accepted&&d.termsVersion===PACK_SELLER_TERMS_VERSION&&d.termsUrl===termsUrl&&isLink(termsUrl)?commit(id,old,'change'):change({view:'terms'});
     }
    }
    if(v==='terms'&&a==='agree'&&validDraft(d)&&isLink(termsUrl)){
     // Persist the terms reference and acceptance before starting any work.
-    const accepted=await write(id,old,{draft:{...d,accepted:true,termsAcceptedAt:new Date().toISOString(),termsUrl}},{draw:false});
+    const accepted=await write(id,old,{draft:{...d,accepted:true,termsVersion:PACK_SELLER_TERMS_VERSION,termsAcceptedAt:new Date().toISOString(),termsUrl}},{draw:false});
     return commit(id,accepted,d.packName?'change':'create');
    }
    if(v==='delete'&&a==='delete_confirm'&&d.packName)return commit(id,old,'delete');

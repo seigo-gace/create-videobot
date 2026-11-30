@@ -25,7 +25,8 @@ const FILES=Object.freeze([
  '022_video_invoice_fallback.sql',
  '023_video_preview_montage.sql',
  '024_sticker_checkout_consent.sql',
- '025_sticker_public_preview.sql'
+ '025_sticker_public_preview.sql',
+ '026_sticker_pack_seller_terms.sql'
 ]);
 
 // Single source of truth shared by the migration runner and its consumers.

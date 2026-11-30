@@ -25,10 +25,11 @@ export function createPostgresStickerSales(pool){
  if(typeof pool?.query!=='function'||typeof pool?.connect!=='function')
    throw Error('STICKER_SALE_DB_REQUIRED');
  return {
-  async publish({sellerId,packName,set,priceStars,productId,sellerFeeAccepted=false,initiallyPaused=false}={}){
+  async publish({sellerId,packName,set,priceStars,productId,sellerFeeAccepted=false,initiallyPaused=false,sellerTerms=null}={}){
    if(sellerFeeAccepted!==true)throw Error('STICKER_SALE_FEE_ACCEPTANCE_REQUIRED');
    const seller=positive(sellerId,'SELLER'),name=pack(packName),stars=price(priceStars),product=key(productId,'sp');
    if(set?.name!==name)throw Error('STICKER_SALE_SNAPSHOT_PACK_MISMATCH');
+   if(sellerTerms!==null&&(typeof sellerTerms.version!=='string'||!sellerTerms.version||sellerTerms.version.length>64||typeof sellerTerms.url!=='string'||sellerTerms.url.length>512||!/^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9/_-]+\.html$/.test(sellerTerms.url)||!Number.isFinite(Date.parse(sellerTerms.acceptedAt))))throw Error('STICKER_SELLER_TERMS_INVALID');
    const items=snapshot(set),client=await pool.connect();
    try{
      await client.query('BEGIN');
@@ -38,7 +39,7 @@ export function createPostgresStickerSales(pool){
      if(found.rowCount!==1||found.rows[0].kind!==set.sticker_type)
        throw Error('STICKER_SALE_PACK_OWNER_MISMATCH');
      const previous=await client.query(
-       "SELECT product_id,version,seller_user_id,pack_name,kind,title,price_stars,items,management_fee_bps,fee_policy_id,fee_terms_accepted_at FROM videobot_sticker_products WHERE product_id=$1",
+       "SELECT product_id,version,seller_user_id,pack_name,kind,title,price_stars,items,management_fee_bps,fee_policy_id,fee_terms_accepted_at,seller_terms_version,seller_terms_url,seller_terms_accepted_at FROM videobot_sticker_products WHERE product_id=$1",
        [product]);
      if(previous.rowCount===1){
        const row=previous.rows[0];
@@ -46,7 +47,7 @@ export function createPostgresStickerSales(pool){
           row.kind!==set.sticker_type||row.title!==set.title||
           Number(row.price_stars)!==stars||
            Number(row.management_fee_bps)!==MANAGEMENT_FEE_BASIS_POINTS||row.fee_policy_id!==STICKER_MANAGEMENT_FEE_POLICY_ID||!row.fee_terms_accepted_at||
-          JSON.stringify(itemsOf(row))!==JSON.stringify(items))
+          JSON.stringify(itemsOf(row))!==JSON.stringify(items)||sellerTerms!==null&&(row.seller_terms_version!==sellerTerms.version||row.seller_terms_url!==sellerTerms.url||new Date(row.seller_terms_accepted_at).toISOString()!==new Date(sellerTerms.acceptedAt).toISOString()))
          throw Error('STICKER_SALE_PUBLISH_IDEMPOTENCY_CONFLICT');
        await client.query('COMMIT');
        return {productId:product,version:Number(row.version),priceStars:stars,duplicate:true};
@@ -55,16 +56,16 @@ export function createPostgresStickerSales(pool){
        "SELECT COALESCE(MAX(version),0)+1 AS next FROM videobot_sticker_products WHERE pack_name=$1",
        [name]);
      const result=await client.query(
-       "INSERT INTO videobot_sticker_products (product_id,pack_name,version,seller_user_id,kind,title,price_stars,items,management_fee_bps,fee_policy_id,fee_terms_accepted_at,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,NOW(),CASE WHEN $11::boolean THEN 'paused' ELSE 'published' END) RETURNING product_id,version",
+       "INSERT INTO videobot_sticker_products (product_id,pack_name,version,seller_user_id,kind,title,price_stars,items,management_fee_bps,fee_policy_id,fee_terms_accepted_at,status,seller_terms_version,seller_terms_url,seller_terms_accepted_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,NOW(),CASE WHEN $11::boolean THEN 'paused' ELSE 'published' END,$12,$13,$14) RETURNING product_id,version",
        [product,name,Number(version.rows[0].next),seller,set.sticker_type,
-        set.title,stars,JSON.stringify(items),MANAGEMENT_FEE_BASIS_POINTS,STICKER_MANAGEMENT_FEE_POLICY_ID,initiallyPaused===true]);
+        set.title,stars,JSON.stringify(items),MANAGEMENT_FEE_BASIS_POINTS,STICKER_MANAGEMENT_FEE_POLICY_ID,initiallyPaused===true,sellerTerms?.version??null,sellerTerms?.url??null,sellerTerms?.acceptedAt??null]);
      await client.query('COMMIT');
      return {productId:result.rows[0].product_id,version:Number(result.rows[0].version),priceStars:stars};
    }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
   },
   async getPublished(productId){
    const q=await pool.query(
-     "SELECT product_id,pack_name,version,seller_user_id,title,kind,price_stars,items,status,management_fee_bps,fee_policy_id,fee_terms_accepted_at FROM videobot_sticker_products WHERE product_id=$1",
+     "SELECT product_id,pack_name,version,seller_user_id,title,kind,price_stars,items,status,management_fee_bps,fee_policy_id,fee_terms_accepted_at,seller_terms_version,seller_terms_url,seller_terms_accepted_at FROM videobot_sticker_products WHERE product_id=$1",
      [key(productId,'sp')]);
    return q.rows[0]??null;
   },

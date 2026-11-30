@@ -13,11 +13,11 @@ export function creatorOwnerUpdate(update){
 }
 export function creatorUpdateJobKind(update){
  const msg=update?.message;
- if(msg?.video||msg?.document?.mime_type==='video/mp4')return 'heavy';
+ if(msg?.video||msg?.animation||msg?.photo||/^(?:image|video)\//.test(msg?.document?.mime_type??''))return 'heavy';
  const data=update?.callback_query?.data;
  if(typeof data==='string'&&
    (/^menu:listing(?:\|r[0-9]+)?$/.test(data)||
-    /^(?:preview:|review:edit|edit:paidVideo)/.test(data)))return 'heavy';
+    /^(?:preview:|review:edit|edit:paidVideo|pk:(?:agree|save|resume|delete_confirm|page_))/.test(data)))return 'heavy';
  return 'normal';
 }
 
