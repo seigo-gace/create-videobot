@@ -73,6 +73,7 @@ export function createStickerPackAggregate({pool,api,inventory,salesStore,topicP
    return s;
   };
   if(!p.plan){
+   try{
    const draft=d();
    if(!topicPublisher)throw refusal('投稿先を確認できません。');
    if(draft.saleConflict)throw refusal('既存投稿の状態を確定できません。重複投稿防止のため処理を開始していません。');
@@ -109,6 +110,7 @@ export function createStickerPackAggregate({pool,api,inventory,salesStore,topicP
     steps.push({type:'publish'});
    }
    await save({plan:steps,name,productId,step:0,work:null});
+   }catch(error){if(!p.plan&&!error?.beforeMutation)throw refusal('Telegramまたは投稿先の状態を確認できません。編集内容を保持しています。');throw error;}
   }
   const finish=async patch=>save({step:p.step+1,work:null,...patch});
   while(p.step<p.plan.length){
@@ -186,7 +188,7 @@ export function createStickerPackAggregate({pool,api,inventory,salesStore,topicP
       if(r?.verified!==true)throw Error('PACK_AGGREGATE_POST_REVISION_UNKNOWN');
      }else{
       if(old)await salesStore.pauseProduct(old,owner);
-      const r=await topicPublisher.publish({sellerId:owner,productId:p.productId,description:draft.description??''});
+      const r=await topicPublisher.publish({sellerId:owner,productId:p.productId,description:draft.description??'',verifyPreview:true});
       if(r?.posted!==true)throw Error('PACK_AGGREGATE_POST_UNKNOWN');
      }
     }

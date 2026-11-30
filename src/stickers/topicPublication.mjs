@@ -135,7 +135,7 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
      throw Error('STICKER_TOPIC_RELEASE_UNVERIFIED');
    return {product,topic};
  };
- async function publish({sellerId,productId,description=''}={}){
+ async function publish({sellerId,productId,description='',verifyPreview=false}={}){
    const {product,topic}=await guard({sellerId,productId});
    const bot=await identity();
    await assertOwnPostingAccess({topic,botId:bot.id});
@@ -182,6 +182,7 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
           sent.paid_media.paid_media.length!==1||
           !['preview','photo'].includes(sent.paid_media.paid_media[0]?.type))))
        throw Error('STICKER_TOPIC_SEND_NOT_IN_VERIFIED_TOPIC');
+     if(native&&verifyPreview)assertPreviewReadback(sent,cover.type,text,previewKeyboard(product,0,await invoiceFor(product)));
      await receiptStore.recorded(productId,sellerId,sent.message_id);
      return {posted:true,alreadySent:false,chatId:topic.chatId,
        messageId:sent.message_id,groupTitle:topic.groupTitle,
@@ -203,7 +204,7 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
    const text=native?previewCaption(product,0,description):legacyText;
    const target={chat_id:Number(current.chat_id),message_id:Number(current.telegram_message_id)};
    try{
-     const r=native?await renderExisting(product,current,0,description):catalogMode?await telegramApi('editMessageCaption',{
+     const r=native?await renderExisting(product,current,0,description,retryKnownTarget):catalogMode?await telegramApi('editMessageCaption',{
         ...target,caption:text,
         reply_markup:catalogKeyboard(product,(await identity()).username)
        }):await telegramApi('editMessageCaption',{...target,caption:text});
@@ -222,14 +223,20 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
      throw Error('STICKER_TOPIC_EDIT_RESULT_UNKNOWN');
    }
  }
- async function renderExisting(product,receipt,index,description=''){
+ function assertPreviewReadback(r,type,caption,markup){
+    if(r?.alreadyCurrent===true)return;
+    const k=r?.reply_markup?.inline_keyboard,expected=markup.inline_keyboard[0];
+    if(r?.caption!==caption||!Array.isArray(k)||k.length!==1||k[0]?.length!==3||!k[0].every((b,i)=>b.text===expected[i].text&&(i===1?b.url===expected[i].url:b.callback_data===expected[i].callback_data))||(type==='photo'?!Array.isArray(r.photo)||!r.photo.length:!r.animation))throw Error('STICKER_TOPIC_PREVIEW_READBACK_MISMATCH');
+  }
+  async function renderExisting(product,receipt,index,description='',verifyPreview=false){
    const media=await mediaFor(product,index),url=await invoiceFor(product),bot=await identity();
    const caption=previewCaption(product,index,description),markup=previewKeyboard(product,index,url);
    const r=await telegramApi('editMessageMedia',{chat_id:Number(receipt.chat_id),message_id:Number(receipt.telegram_message_id),
      media:{type:media.type,media:'attach://sticker_preview',caption},sticker_preview_bytes:media.bytes,reply_markup:markup});
    if(r?.alreadyCurrent!==true&&(r?.message_id!==Number(receipt.telegram_message_id)||r?.chat?.id!==Number(receipt.chat_id)||
       r?.message_thread_id!==Number(receipt.message_thread_id)||r?.from?.id!==bot.id))throw Error('STICKER_TOPIC_EDIT_NOT_CONFIRMED');
-   return r;
+   if(verifyPreview)assertPreviewReadback(r,media.type,caption,markup);
+    return r;
  }
  function descriptionOf(product,receipt){
    const old=catalogText({product}),now=previewCaption(product,0);
@@ -305,7 +312,7 @@ export function createStickerTopicPublisher({telegramApi,getVerifiedStickerTopic
    await mediaFor(product,0);
    const receipt=await receiptStore.rebindVersion({sellerId,oldProductId,productId,topic,text});
    if(await verifyReview({sellerId:String(sellerId),productId})!==true)throw Error('STICKER_TOPIC_REVIEW_UNVERIFIED');
-   await renderExisting(product,receipt,0,description);
+   await renderExisting(product,receipt,0,description,true);
    await receiptStore.confirmVersion({productId,sellerId,messageId:Number(receipt.telegram_message_id),text});
    return {verified:true,messageId:Number(receipt.telegram_message_id)};
  }

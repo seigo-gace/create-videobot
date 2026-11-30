@@ -195,7 +195,7 @@ export function createStickerPackEditor({api,sessionStore,screenTransport,catalo
   }
   // Legacy unresolved receipts still go to their original owner. An obsolete
   // ordinary creator keyboard enters the aggregate list, not an immediate write.
-  if(cb?.data?.startsWith('sticker:')&&!action){
+  if(cb&&(cb.data?.startsWith('sticker:')||cb.data?.startsWith('sale:')&&old?.stickerSale?.mode==='seller')&&!action){
    await api('answerCallbackQuery',{callback_query_id:cb.id});
    const m2=/\|r([1-9][0-9]*)$/.exec(cb.data);
    if(!m2||Number(m2[1])!==old?.revision||m.message_id!==old?.screenMessageId)return {handled:true,stale:true};
