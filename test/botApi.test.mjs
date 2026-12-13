@@ -184,3 +184,10 @@ test('configured MTProto preserves existing rich and public paid-media mutation 
  await api('deleteMessage',{chat_id:33,message_id:8});
  assert.deepEqual(calls,[['bot','editMessageText',rich],['bot','editMessageCaption',{chat_id:-100123,message_id:9,caption:'unchanged layout'}],['mtproto','editMessageText'],['mtproto','deleteMessage']]);
 });
+
+test('private mutation transport is single-shot and public edits use official Bot API',async()=>{
+ const calls=[];const api=createTelegramBotApi({token,messageMutationApi:async(method)=>{calls.push(['mtproto',method]);throw Error('uncertain');},fetchImpl:async(url)=>{calls.push(['bot',url.split('/').at(-1)]);return {status:200,json:async()=>({ok:true,result:{message_id:9}})};}});
+ for(const method of ['editMessageText','editMessageCaption','editMessageMedia','editMessageReplyMarkup'])await api(method,{chat_id:-100123,message_id:9});
+ await assert.rejects(()=>api('editMessageText',{chat_id:33,message_id:8,text:'DM'}),/uncertain/);
+ assert.deepEqual(calls,[['bot','editMessageText'],['bot','editMessageCaption'],['bot','editMessageMedia'],['bot','editMessageReplyMarkup'],['mtproto','editMessageText']]);
+});

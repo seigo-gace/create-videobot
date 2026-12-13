@@ -56,7 +56,7 @@ export function createVideoBotSourceModule({
   for(const name of ['getVerifiedVideoTopic','verifyMembership']) {
     if(typeof gateOwner[name]!=='function')throw new Error('verified GATE owner provider missing: '+name);
   }
-  const canSetStars=async owner=>typeof gateOwner.verifyStarsPriceOwner==='function'&&await gateOwner.verifyStarsPriceOwner(owner).catch(()=>false)===true;
+  const canSetStars=async owner=>typeof gateOwner.verifyStarsPriceOwner==='function'&&await Promise.resolve().then(()=>gateOwner.verifyStarsPriceOwner(owner)).catch(()=>false)===true;
    const rawScreen=screenTransport??createVideoBotScreenTransport(telegramApi);
   // Host can supply existing media ports, or this narrow Bot API adapter
   // may be constructed using an injected private token plus an existing

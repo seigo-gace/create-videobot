@@ -26,6 +26,7 @@ export function buildPublishedMetadataEdit({listing,draft,receipt,topic,bot}){
     String(bot.username).toLowerCase()!=='createvdobot')fail();
  const free=receipt.free_message_ids.map(Number),price=listing.priceStars;
  if(price!==null&&(!pos(price)||price>25000))fail();
+ if((receipt.sale_mode==='free')!==(price===null))fail();
  const common={chat_id:topic.chatId,message_id:mid};
  if(receipt.sale_mode==='free'&&price===null&&[2,3].includes(free.length)&&!free.includes(mid)){
   const text=caption(draft);
@@ -79,7 +80,7 @@ export function createPublishedVideoMetadataStore({pool,telegramApi,getVerifiedV
    const priceChanged=draft.dirtyFields.some(x=>['price','priceStars','priceMode'].includes(x));
    const price=priceChanged?draft.priceStars:listing.priceStars;
    const priceMode=priceChanged?draft.priceMode:listing.priceMode;
-   if((price!==null&&(!pos(price)||price>25000))||!['preset','custom'].includes(priceMode))fail();
+   if((price!==null&&(!pos(price)||price>25000))||!['preset','custom'].includes(priceMode)||(price===null)!==(listing.priceStars===null))fail();
    const next={...draft,priceStars:price,priceMode,
      dirtyFields:draft.dirtyFields.map(x=>['priceStars','priceMode'].includes(x)?'price':x)};
    // Keep all assets and the old sale identity. Validate the existing DB adapter

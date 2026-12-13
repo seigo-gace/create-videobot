@@ -65,3 +65,10 @@ test('deployed adapter rejects invalid input before Telegram edit, retaining exi
  const f=fixture({dbReject:true});await assert.rejects(()=>f.store.updatePublishedMetadata(123,'fixture',4,draft),/PUBLISHED_METADATA_INVALID/);
  assert.deepEqual(f.calls,['BEGIN','lock','getMe','db-update','ROLLBACK','release']);
 });
+
+test('published free and paid sale identities cannot be converted by metadata edit',async()=>{
+ for(const mode of ['invoice','paid_media'])assert.throws(()=>buildPublishedMetadataEdit({listing:{...listing,priceStars:null},draft,receipt:{...receipt,sale_mode:mode},topic,bot}),/UNVERIFIED/);
+ assert.throws(()=>buildPublishedMetadataEdit({listing,draft,receipt:{...receipt,sale_mode:'free',free_message_ids:[97,98,99]},topic,bot}),/UNVERIFIED/);
+ const f=fixture();await assert.rejects(()=>f.store.updatePublishedMetadata(123,'fixture',4,{...draft,dirtyFields:['price'],priceStars:null,priceMode:'preset'}),/UNVERIFIED/);
+ assert.deepEqual(f.calls,['BEGIN','lock','ROLLBACK','release']);
+});

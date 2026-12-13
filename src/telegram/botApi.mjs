@@ -11,16 +11,15 @@ export function createTelegramBotApi({token, fetchImpl=globalThis.fetch, timeout
    throw Error('unverified Bot API endpoint');
  if(!Number.isSafeInteger(timeoutMs)||timeoutMs<100||timeoutMs>30000) throw new Error('invalid API timeout');
  if(messageMutationApi!==null && typeof messageMutationApi!=='function') throw new Error('invalid message mutation transport');
- const mutationMethods=new Set(['deleteMessage','editMessageText','editMessageCaption','editMessageMedia','editMessageReplyMarkup']);
+ const privateEditMethods=new Set(['editMessageText','editMessageCaption','editMessageMedia','editMessageReplyMarkup']);
  return async function telegramBotApi(method, params={}) {
   if(!METHODS.has(method)) throw new Error('Telegram method not allowed');
   if(!params || typeof params!=='object'||Array.isArray(params)) throw new Error('invalid Telegram parameters');
   // RichMessage and public paid-media ACKs require the existing official
   // Bot API representation. Select the transport BEFORE the request; never
   // fall back to a second mutation after an uncertain result.
-  const requiresBotApi=(method==='editMessageText'&&params.rich_message!==undefined)||
-    (method==='editMessageCaption'&&Number.isSafeInteger(params.chat_id)&&params.chat_id<0);
-  if(messageMutationApi && mutationMethods.has(method)&&!requiresBotApi) return messageMutationApi(method,params);
+  const privateEdit=privateEditMethods.has(method)&&Number.isSafeInteger(params.chat_id)&&params.chat_id>0&&params.rich_message===undefined;
+  if(messageMutationApi&&(method==='deleteMessage'||privateEdit))return messageMutationApi(method,params);
   // Telegram sticker-file upload is multipart, while all existing methods
   // remain JSON. Keep one authenticated/sanitized transport for both.
   let body,headers;

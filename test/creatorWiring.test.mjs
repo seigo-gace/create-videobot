@@ -75,3 +75,12 @@ test('source wiring accepts the concrete Telegram file adapters only with token 
  assert.equal(typeof built.handleCreatorUpdate,'function');
  assert.equal(x.calls.length,0);
 });
+
+test('unverified or failing Stars Owner provider refuses paid publication before side effects',async()=>{
+ for(const verifier of [undefined,async()=>false,async()=>{throw Error('offline')},()=>{throw Error('offline')}]){
+  const x=deps();x.moduleConfig.gateOwner.verifyStarsPriceOwner=verifier;
+  const bot=createVideoBotSourceModule(x.moduleConfig);
+  await assert.rejects(()=>bot.publishListing(listing()),e=>e.code==='VIDEO_PUBLICATION_PRE_SEND_REJECTED'&&e.message==='STARS_PRICING_OWNER_ONLY');
+  assert.deepEqual(x.calls,[]);
+ }
+});
