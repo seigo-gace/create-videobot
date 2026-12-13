@@ -64,12 +64,30 @@ export function createPostgresOwnerUpdateQueue(pool,{maxPending=1000}={}){
   return {enqueued:true,updateId:id,jobKind:kind};
  }
  async function recover(){
-  const completed=await pool.query(`UPDATE videobot_owner_update_jobs j
-    SET status='completed',completed_at=NOW(),updated_at=NOW()
-    WHERE j.status='running'
-      AND EXISTS (SELECT 1 FROM videobot_webhook_updates w
-        WHERE w.update_id=j.update_id AND w.status='completed')
-    RETURNING update_id`);
+  // Admission receives the JSONB-decoded payload, serialized exactly as
+  // runOne sends it. The original enqueue fingerprint can differ because
+  // PostgreSQL JSONB canonicalizes key order. A same-ID but different
+  // payload receipt is not evidence of successful completion.
+  const candidates=await pool.query(`SELECT j.update_id,j.owner_id,j.payload,w.payload_sha256 AS receipt_sha
+    FROM videobot_owner_update_jobs j JOIN videobot_webhook_updates w USING(update_id)
+    WHERE j.status='running' AND w.status='completed'`);
+  let confirmed=0;
+  for(const row of candidates.rows??[]){
+   const id=Number(row.update_id),owner=Number(row.owner_id);
+   if(!Number.isSafeInteger(id)||id<0||!safeId(owner)||
+      row.payload?.update_id!==id||creatorOwnerUpdate(row.payload)!==owner)continue;
+   const digest=createHash('sha256').update(JSON.stringify(row.payload)).digest('hex');
+   if(row.receipt_sha!==digest)continue;
+   const completed=await pool.query(`UPDATE videobot_owner_update_jobs j
+     SET status='completed',completed_at=NOW(),updated_at=NOW()
+     WHERE j.status='running' AND j.update_id=$1 AND j.owner_id=$2
+       AND EXISTS (SELECT 1 FROM videobot_webhook_updates w
+        WHERE w.update_id=j.update_id AND w.status='completed' AND w.payload_sha256=$3)
+     RETURNING update_id`,[id,owner,digest]);
+   if(completed.rowCount!==1||Number(completed.rows?.[0]?.update_id)!==id)
+    throw Error('OWNER_JOB_RECOVERY_NOT_DURABLE');
+   confirmed++;
+  }
   const unstarted=await pool.query(`UPDATE videobot_owner_update_jobs j
     SET status='queued',started_at=NULL,updated_at=NOW()
     WHERE j.status='running'
@@ -79,7 +97,7 @@ export function createPostgresOwnerUpdateQueue(pool,{maxPending=1000}={}){
   const ambiguous=await pool.query(`UPDATE videobot_owner_update_jobs
     SET status='needs_reconcile',updated_at=NOW()
     WHERE status='running' RETURNING update_id`);
-  return {confirmed:completed.rowCount??0,unstarted:unstarted.rowCount??0,
+  return {confirmed,unstarted:unstarted.rowCount??0,
     needsReconcile:ambiguous.rowCount??0};
  }
  let claimChain=Promise.resolve();
