@@ -82,8 +82,11 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
     // Consume only the validated input after its durable state write and
     // before the updated editor is visible. Failed deletion remains queued
     // by the existing cleanup owner; never replay conversion or input.
-    if(dmCleanup&&Number.isSafeInteger(acceptedInputId)&&acceptedInputId>0)
-      await dmCleanup.retire(ownerId,acceptedInputId);
+    if(Number.isSafeInteger(acceptedInputId)&&acceptedInputId>0){
+      if(dmCleanup)await dmCleanup.retire(ownerId,acceptedInputId);
+      else try{await api('deleteMessage',{chat_id:ownerId,message_id:acceptedInputId});}
+      catch{drawn.text+='\n入力メッセージを自動削除できませんでした。手動で削除してください。';}
+    }
     // A text message cannot gain a reply-to-album relation through editMessageText.
     // After the first upload, create one replacement screen replying to the album.
     const firstAlbumScreen=Number.isSafeInteger(next.previewMessageId) &&
@@ -811,13 +814,8 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
     const firstVideo=old.waiting==='paidVideo' && old.screen==='await_video';
     // Never erase the only visible video while three-item album creation failed.
     // Preserve the original video as the visible editor anchor until an album exists.
-    const keepOriginalVideo=firstVideo && !previewMessageId && (!dmCleanup||!!error);
+    const keepOriginalVideo=old.waiting==='paidVideo' && !previewMessageId;
     if(keepOriginalVideo && !error)previewMessageId=messageId;
-    let inputDeleteFailed=false;
-    if(!dmCleanup&&!keepOriginalVideo){
-      try{await api('deleteMessage',{chat_id:ownerId,message_id:messageId});}
-      catch{inputDeleteFailed=true;}
-    }
     // Initial upload always offers the optional description *after* the
     // real private album. A replacement of an already registered main video
     // returns to the existing field/editor, not the create-only entry step.
@@ -827,8 +825,7 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
       screen:nextScreen,
       ...(nextScreen==='editor'&&old.waiting==='description'?{descriptionEntered:true}:{})};
     const note=(error?'⚠️ '+error:firstVideo||previewWarning?'': '✅ 反映しました。')+
-      (previewWarning?'\n'+previewWarning:'')+
-      (inputDeleteFailed?'\n入力メッセージを自動削除できませんでした。手動で削除してください。':'');
+      (previewWarning?'\n'+previewWarning:'');
     const rendered=await persistAndRender(ownerId,old,next,
       rev=>nextScreen==='field'
         ?creatorFieldPanel(draft,old.field||old.waiting,rev,note)

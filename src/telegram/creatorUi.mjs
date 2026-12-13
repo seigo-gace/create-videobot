@@ -158,7 +158,7 @@ export function creatorEditorPanel(draft, revision = 0, screen = 'editor') {
   expectDraft(draft);
   if(!Number.isSafeInteger(revision)||revision<0)throw new Error('invalid screen revision');
   const btn=(text,action)=>({text,callback_data:action+(revision?'|r'+revision:'')});
-  if(screen==='await_video' || (screen==='editor'&&!draft.paidVideo)){
+  if(screen==='await_video' || (screen==='editor'&&!draft.paidVideo&&!draft.publishedEdit)){
     return {text:'🎬 新規動画を投稿\n\nタイトルと動画を投稿してください。\n動画のキャプションへタイトルを入力し、一緒に送信してください。',
       reply_markup:{inline_keyboard:[[btn('🔙 戻る','menu:manage'),btn('❌ キャンセル','edit:cancel')]]}};
   }

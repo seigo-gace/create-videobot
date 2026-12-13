@@ -2,13 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCreatorWizard } from '../src/telegram/creatorWizard.mjs';
 
-function setup({canSetStars,listingStoreOverride={},publishListing,salesProvider,mediaProcessorOverride={},dmCleanup,events=[],termsUrl='https://example.test/createvdobot-terms.html'}={}){
+function setup({canSetStars,listingStoreOverride={},publishListing,salesProvider,mediaProcessorOverride={},dmCleanup,events=[],writeHook=null,termsUrl='https://example.test/createvdobot-terms.html'}={}){
   const states=new Map(),calls=[],screens=[];
   const sessionStore={
     async read(id){return states.get(id)??null;},
     async write(id,expected,next){
       const v=states.get(id);
       if((v?.revision??0)!==expected)throw new Error('SESSION_REVISION_STALE');
+      if(writeHook)await writeHook(id,expected,next);
       states.set(id,{...next});events.push('persist');
     },
     async setScreen(id,rev,messageId){
@@ -1092,4 +1093,21 @@ test('ambiguous publication remains locked even when the stored listing is ready
   assert.equal(writes,0);
   assert.equal(publications,0);
  }
+});
+
+test('preview failure preserves the original owner input with durable cleanup',async()=>{
+ const retired=[];const x=setup({dmCleanup:{async retire(owner,id){retired.push(id);},async trackGroup(){}},mediaProcessorOverride:{async prepareMissingPreviews(){throw Error('file exceeds Bot API download limit');}}});
+ await x.callback('menu:listing');await x.send({video:{file_id:'fixture_video'},caption:'fixture'},410);
+ assert.equal(x.states.get(33).draft.paidVideo.fileId,'fixture_video');
+ assert.equal(x.states.get(33).previewMessageId,410);
+ assert.equal(retired.includes(410),false);
+ assert.equal(x.calls.some(c=>c.method==='deleteMessage'&&c.params.message_id===410),false);
+});
+test('non-cleanup adapter never deletes accepted input before its state commit',async()=>{
+ const x=setup({writeHook:async(owner,rev,next)=>{if(next.draft?.title==='refuse')throw Error('DB_WRITE_FAILED');}});
+ await x.callback('menu:listing');await x.send({video:{file_id:'fixture_video'},caption:'fixture'},700);
+ await x.callback('entry:skip|r'+x.states.get(33).revision);
+ await x.callback('edit:title|r'+x.states.get(33).revision);
+ await assert.rejects(()=>x.send({text:'refuse'},702),/DB_WRITE_FAILED/);
+ assert.equal(x.calls.some(c=>c.method==='deleteMessage'&&c.params.message_id===702),false);
 });
