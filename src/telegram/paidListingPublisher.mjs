@@ -10,6 +10,12 @@ import {videoOfferLink} from './videoInvoiceSales.mjs';
  * The store must atomically implement claim(), recordFree(), recordPaid(),
  * markUnknown(), and read(). Unknown outcomes are never retried blindly.
  */
+function validSentReceipt(receipt) {
+  const ids=receipt?.freeMessageIds, paid=receipt?.paidMessageId;
+  return receipt?.status==='sent'&&Array.isArray(ids)&&[1,2,3].includes(ids.length)&&
+    ids.every(id=>Number.isSafeInteger(id)&&id>0)&&new Set(ids).size===ids.length&&
+    Number.isSafeInteger(paid)&&paid>0&&(ids.length!==1||ids[0]===paid);
+}
 export async function publishVideoListing({
   listing,
   getVerifiedVideoTopic,
@@ -80,10 +86,8 @@ export async function publishVideoListing({
   // Reopening an already acknowledged publication is idempotent even if
   // historical duplicate versions exist. This branch causes no Telegram I/O.
   const ownReceipt=await store.read(key);
-  if (ownReceipt?.status==='sent' &&
-      Array.isArray(ownReceipt.freeMessageIds) &&
-      [2,3].includes(ownReceipt.freeMessageIds.length) &&
-      Number.isSafeInteger(ownReceipt.paidMessageId)) {
+  if (ownReceipt?.status==='sent') {
+    if(!validSentReceipt(ownReceipt))throw new Error('PUBLISH_NEEDS_RECONCILE');
     return {posted:true,alreadySent:true,
       freeMessageIds:ownReceipt.freeMessageIds,
       paidMessageId:ownReceipt.paidMessageId};
@@ -108,13 +112,13 @@ export async function publishVideoListing({
   const claim=await store.claim({key,listingId:listing.id,revision:listing.revision,topicId:topic.id,saleMode});
   if (!claim || claim.claimed !== true) {
     const prior=await store.read(key);
-    if (prior?.status === 'sent' && Number.isSafeInteger(prior.paidMessageId))
+    if (validSentReceipt(prior))
       return { posted:true, alreadySent:true, freeMessageIds:prior.freeMessageIds, paidMessageId:prior.paidMessageId };
     throw new Error('PUBLISH_NEEDS_RECONCILE');
   }
 
   const existing=await store.read(key);
-  if (existing?.status !== 'sending') throw new Error('PUBLISH_NEEDS_RECONCILE');
+  if (existing?.status !== 'sending'||existing.freeMessageIds!=null||existing.paidMessageId!=null) throw new Error('PUBLISH_NEEDS_RECONCILE');
   try {
     // Unknown outcome after a request means no automatic second attempt.
     if (!existing.freeMessageIds) {
