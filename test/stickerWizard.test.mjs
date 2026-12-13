@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createStickerWizard} from '../src/telegram/stickerWizard.mjs';
 
-function fixture(){
+function fixture({dmCleanup}={}){
  let state={revision:1,screen:'home',screenMessageId:301,
    draft:{paidVideo:{fileId:'preserve-video'}},stickerSets:{}};
  const calls=[];
@@ -26,7 +26,7 @@ function fixture(){
    calls.push(['publish',params]);
    return {name:'s42_112233aabbccddff_by_CreateVdobot',verified:true};
  };
- const wizard=createStickerWizard({api,sessionStore:store,screenTransport:screen,publishSticker:publisher});
+ const wizard=createStickerWizard({api,sessionStore:store,screenTransport:screen,publishSticker:publisher,dmCleanup});
  const cb=(data)=>({callback_query:{id:'c1',data,from:{id:42},
    message:{chat:{id:42,type:'private'},message_id:301}}});
  const msg=(attrs)=>({message:{chat:{id:42,type:'private'},from:{id:42},
@@ -952,4 +952,31 @@ test('final-resort button only exists after five attempts',async()=>{
  assert.equal(state.screen,'sticker_done');
  assert.equal(state.stickerPending,null);
  assert.doesNotMatch(shown.text,/手動で登録状態を回収/);
+});
+
+test('unconfirmed cleanup warns after screen commit and preserves accepted input',async()=>{
+ let f;const states=[];
+ f=fixture({dmCleanup:{retire:async()=>{
+   states.push({screen:f.state().screen,rendered:f.calls.filter(c=>c[0]==='show').length});
+   return false;
+ }}});
+ await f.wizard.handle(f.cb('menu:stickers'));
+ await f.wizard.handle(f.cb('sticker:type:regular|r2'));
+ await f.wizard.handle(f.msg({text:'Preserved pack'}));
+ assert.deepEqual(states,[{screen:'sticker_input',rendered:3}]);
+ assert.equal(f.state().stickerDraft.title,'Preserved pack');
+ assert.match(f.state().stickerHelp,/自動で削除できませんでした/);
+ assert.equal(f.state().screenMessageId,301);
+ assert.equal(f.calls.filter(c=>c[0]==='publish').length,0);
+});
+test('confirmed cleanup preserves ordinary screen and revision without warning',async()=>{
+ let f;const states=[];
+ f=fixture({dmCleanup:{retire:async()=>{states.push(f.state().screen);return true;}}});
+ await f.wizard.handle(f.cb('menu:stickers'));
+ await f.wizard.handle(f.cb('sticker:type:regular|r2'));
+ await f.wizard.handle(f.msg({text:'Clean pack'}));
+ assert.deepEqual(states,['sticker_input']);
+ assert.equal(f.state().revision,4);
+ assert.equal(f.state().stickerHelp,null);
+ assert.equal(f.state().stickerDraft.title,'Clean pack');
 });
