@@ -143,3 +143,39 @@ test('quarantine digest conflict with zero-row receipt cannot advance offset',as
  assert.equal(f.quarantined.size,0);
  assert.deepEqual(f.seen,[101,102]);
 });
+
+test('invalid persisted cursor prevents polling and all update effects',async()=>{
+ for(const raw of [null,undefined,'',false,'NaN','-1','1.5','9007199254740992']){
+  let polled=0,handled=0;
+  const client=createCreatorPollingConsumer({
+   telegramApi:async method=>{if(method==='getWebhookInfo')return {url:''};polled++;return [];},
+   pool:{query:async()=>({rows:[{last_update_id:raw}]})},
+   webhookSecret:'a'.repeat(32),handleTelegramWebhook:async()=>{handled++;}});
+  await assert.rejects(()=>client.pollBatch({timeout:0}),/CREATOR_POLL_CURSOR_INVALID/);
+  assert.equal(polled,0);assert.equal(handled,0);
+ }
+});
+test('invalid offset receipt prevents effects of subsequent updates',async()=>{
+ for(const raw of [undefined,null,'NaN','9007199254740992',101.5]){
+  const seen=[];
+  const client=createCreatorPollingConsumer({
+   telegramApi:async method=>method==='getWebhookInfo'?{url:''}:[{update_id:101},{update_id:102}],
+   pool:{query:async sql=>sql.startsWith('SELECT')?{rows:[]}:{rowCount:1,rows:[{last_update_id:raw}]}},
+   webhookSecret:'a'.repeat(32),handleTelegramWebhook:async({body})=>{const id=JSON.parse(body).update_id;seen.push(id);return {accepted:true,updateId:id};}});
+  await assert.rejects(()=>client.pollBatch({timeout:0}),/CREATOR_POLL_OFFSET_NOT_DURABLE/);
+  assert.deepEqual(seen,[101]);
+ }
+});
+test('duplicate or descending Telegram batch fails before any update effect',async()=>{
+ for(const ids of [[101,101],[102,101],[101,Number.MAX_SAFE_INTEGER]]){
+  const f=fixture({updates:ids.map(update_id=>({update_id}))});
+  await assert.rejects(()=>f.client.pollBatch({timeout:0}),/CREATOR_POLL_UPDATE_(ORDER|ID)_INVALID/);
+  assert.equal(f.cursor,null);assert.deepEqual(f.seen,[]);
+ }
+});
+test('PostgreSQL decimal bigint cursor is accepted without losing precision',async()=>{
+ const f=fixture({initial:'200',updates:[{update_id:201}]});
+ const r=await f.client.pollBatch({timeout:0});
+ assert.equal(f.calls.find(x=>x.name==='getUpdates').params.offset,201);
+ assert.equal(r.lastUpdateId,201);
+});
