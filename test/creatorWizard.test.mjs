@@ -1064,3 +1064,32 @@ test('ordinary creator menu navigation preserves shared editor state and reconci
   }
   assert.ok(x.calls.every(c=>c.method==='answerCallbackQuery'));
 });
+
+
+test('ambiguous publication remains locked even when the stored listing is ready or draft',async()=>{
+ for(const status of ['draft','ready']){
+  let lookups=0,writes=0,publications=0;
+  const x=setup({listingStoreOverride:{
+   async getOwned(){lookups++;return {id:'my1',sellerId:'33',status,revision:7};},
+   async createDraft(){writes++;throw Error('UNEXPECTED_DRAFT_CREATE');},
+   async updateDraft(){writes++;throw Error('UNEXPECTED_DRAFT_UPDATE');},
+   async markPublished(){writes++;throw Error('UNEXPECTED_MARK_PUBLISHED');}
+  },publishListing:async()=>{publications++;throw Error('UNEXPECTED_PUBLICATION');}});
+  await x.callback('menu:listing');
+  const base=x.states.get(33);
+  const draft={...base.draft,id:'my1',listingId:'my1',revision:7,mode:'edit',publishedEdit:false,title:'fixture',paidVideo:{fileId:'main-fixture'},thumbnail:{fileId:'photo-one',secondFileId:'photo-two'},sample:{fileId:'sample-fixture',durationSeconds:60},priceStars:100};
+  const pendingVideoDraft={listingId:'my1',revision:7};
+  x.states.set(33,{...base,screen:'review',waiting:null,draft,publishing:'needs_reconcile',pendingVideoDraft});
+  for(const action of ['review:agree','review:publish']){
+   await x.callback(action+'|r'+x.states.get(33).revision);
+   const state=x.states.get(33);
+   assert.equal(state.publishing,'needs_reconcile');
+   assert.deepEqual(state.pendingVideoDraft,pendingVideoDraft);
+   assert.deepEqual(state.draft,draft);
+   assert.match(x.screens.at(-1).panel.text,/前の投稿結果を確認中/);
+  }
+  assert.equal(lookups,0,'listing status alone cannot prove absence of a Telegram effect');
+  assert.equal(writes,0);
+  assert.equal(publications,0);
+ }
+});
