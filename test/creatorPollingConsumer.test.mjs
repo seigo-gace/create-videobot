@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {createCreatorPollingConsumer} from '../src/runtime/creatorPollingConsumer.mjs';
 import {creatorOwnerUpdate,creatorUpdateJobKind} from '../src/runtime/creatorOwnerUpdateJobs.mjs';
 
-function fixture({webhook='',updates=[],failOn=null,reconcileOn=null,quarantineFail=false,initial=null}={}){
+function fixture({webhook='',updates=[],failOn=null,reconcileOn=null,quarantineFail=false,quarantineConflict=false,initial=null}={}){
  let cursor=initial,calls=[],seen=[],quarantined=new Map();
  const api=async(name,params)=>{
   calls.push({name,params});
@@ -14,6 +14,7 @@ function fixture({webhook='',updates=[],failOn=null,reconcileOn=null,quarantineF
  const pool={query:async(sql,params)=>{
   if(sql.includes('INSERT INTO videobot_poll_quarantine')){
    if(quarantineFail)throw Error('QUARANTINE_WRITE_FAILED');
+   if(quarantineConflict)return {rowCount:0,rows:[]};
    quarantined.set(params[0],{digest:params[1],payload:JSON.parse(params[2])});
    return {rowCount:1,rows:[{update_id:params[0]}]};
   }
@@ -126,4 +127,19 @@ test('durable media enqueue never blocks Telegram payment updates and commits cu
  assert.deepEqual(handled,[102,103]);
  assert.equal(creatorUpdateJobKind(updates[0]),'heavy');
  assert.equal(creatorOwnerUpdate(updates[1]),null);
+});
+
+test('arbitrary handler exception never enters fixed-reason quarantine or advances failed update',async()=>{
+ const f=fixture({updates:[{update_id:101},{update_id:102},{update_id:103}],failOn:102});
+ await assert.rejects(()=>f.client.pollBatch({timeout:0}),/HANDLE_FAILED/);
+ assert.equal(f.quarantined.size,0);
+ assert.equal(f.cursor,101);
+ assert.deepEqual(f.seen,[101,102]);
+});
+test('quarantine digest conflict with zero-row receipt cannot advance offset',async()=>{
+ const f=fixture({updates:[{update_id:101},{update_id:102},{update_id:103}],reconcileOn:102,quarantineConflict:true});
+ await assert.rejects(()=>f.client.pollBatch({timeout:0}),/CREATOR_POLL_QUARANTINE_NOT_DURABLE/);
+ assert.equal(f.cursor,101);
+ assert.equal(f.quarantined.size,0);
+ assert.deepEqual(f.seen,[101,102]);
 });
