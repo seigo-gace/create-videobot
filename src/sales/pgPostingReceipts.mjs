@@ -14,6 +14,28 @@ function positiveInt(x,name) {
   if(!Number.isSafeInteger(x)||x<=0)throw new Error('invalid '+name);
   return x;
 }
+function persistedId(value,kind) {
+  const n=typeof value==='number'?value:
+    typeof value==='string'&&/^[1-9][0-9]*$/.test(value)?Number(value):NaN;
+  if(!Number.isSafeInteger(n)||n<=0)throw new Error('PERSISTED_'+kind+'_MESSAGE_ID_INVALID');
+  return n;
+}
+function persistedReceiptIds(row,status=row.status) {
+  let freeMessageIds=null;
+  if(row.free_message_ids!=null){
+    // Rich offers use one message; historical albums use two or three.
+    if(!Array.isArray(row.free_message_ids)||![1,2,3].includes(row.free_message_ids.length))
+      throw new Error('PERSISTED_FREE_MESSAGE_IDS_INVALID');
+    freeMessageIds=row.free_message_ids.map(value=>persistedId(value,'FREE'));
+    if(new Set(freeMessageIds).size!==freeMessageIds.length)
+      throw new Error('PERSISTED_FREE_MESSAGE_IDS_INVALID');
+  }
+  const paidMessageId=row.paid_message_id==null?null:persistedId(row.paid_message_id,'PAID');
+  if(status==='sent'&&(freeMessageIds===null||paidMessageId===null||
+    (freeMessageIds.length===1&&freeMessageIds[0]!==paidMessageId)))
+    throw new Error('PERSISTED_SENT_RECEIPT_INVALID');
+  return {freeMessageIds,paidMessageId};
+}
 function requireOne(result,reason) {
   if(result?.rowCount!==1)throw new Error(reason);
 }
@@ -50,13 +72,7 @@ export function createPostgresPostingReceiptStore(pool) {
       );
       if(!r.rows?.length)return null;
       const row=r.rows[0];
-      const freeMessageIds=row.free_message_ids==null?null:row.free_message_ids.map(value=>{
-        const n=Number(value);
-        if(!Number.isSafeInteger(n)||n<=0)throw new Error('PERSISTED_FREE_MESSAGE_ID_INVALID');
-        return n;
-      });
-      return {status:row.status,freeMessageIds,
-        paidMessageId:row.paid_message_id==null?null:Number(row.paid_message_id)};
+      return {status:row.status,...persistedReceiptIds(row)};
     },
     async recordFree(key,ids) {
       validKey(key);
