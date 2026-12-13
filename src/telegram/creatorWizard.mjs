@@ -380,7 +380,7 @@ export function createCreatorWizard({api,sessionStore,screenTransport,listingSto
         ? rev=>salesOverviewPanel(summary,rev)
         :menuPage(target);
       return persistAndRender(ownerId,old,{
-        screenMessageId:messageId,draft:old?.draft??null,waiting:null,
+        ...old,screenMessageId:messageId,draft:old?.draft??null,waiting:null,
         screen:target
       },panel);
     }

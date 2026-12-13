@@ -1047,3 +1047,20 @@ test('non-owner cannot price a video but can complete free publication',async()=
  await x.callback('entry:register|r'+x.states.get(33).revision);assert.match(x.screens.at(-1).panel.text,/無料/);
  await x.callback('review:agree|r'+x.states.get(33).revision);assert.equal(saved.length,1);assert.equal(saved[0].priceStars,null);assert.equal(published.length,1);assert.equal(published[0].priceStars,null);
 });
+
+
+test('ordinary creator menu navigation preserves shared editor state and reconciliation locks',async()=>{
+  const x=setup();
+  await x.callback('menu:listing');
+  const preserved={packEditor:{view:'editor',draft:{title:'fixture',items:[]}},stickerPending:{status:'needs_reconcile',operationId:'fixture'},stickerEditPending:{status:'needs_reconcile',operationId:'fixture-edit'},publishing:'needs_reconcile',pendingVideoDraft:{id:'fixture-video'},previewMessageId:210,albumMessageId:211};
+  x.states.set(33,{...x.states.get(33),...preserved});
+  const draft=x.states.get(33).draft;
+  for(const action of ['menu:purchase','menu:sales','menu:home']){
+    await x.callback(action);
+    const state=x.states.get(33);
+    for(const [key,value] of Object.entries(preserved))assert.deepEqual(state[key],value,key+' lost during '+action);
+    assert.deepEqual(state.draft,draft);
+    assert.equal(state.waiting,null);
+  }
+  assert.ok(x.calls.every(c=>c.method==='answerCallbackQuery'));
+});
