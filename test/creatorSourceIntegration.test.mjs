@@ -105,9 +105,10 @@ test('source-composed offline Telegram webhook drives real wizard route with dur
  assert.equal(state().payload.draft.title,'夏の思い出');
  assert.equal(state().payload.screen,'description');
  assert.equal(state().payload.waiting,'description');
- assert.equal(x.calls.some(y=>y.method==='deleteMessage'&&y.params.message_id===11),true,
-   'accepted reusable source video is deleted only after durable draft save');
- assert.equal(x.cleanup.rows.get('33:11').status,'removed');
+ assert.equal(x.calls.some(y=>y.method==='deleteMessage'&&y.params.message_id===11),false,
+   'failed preview fetch must retain the only visible source video despite durable draft save');
+ assert.equal(state().payload.previewMessageId,11);
+ assert.notEqual(x.cleanup.rows.get('33:11')?.status,'removed');
  const descriptionScreen=x.calls.filter(y=>['sendMessage','editMessageText'].includes(y.method)).at(-1);
  assert.match(descriptionScreen.params.text,/説明は省略できます/);
  await x.send(callback(4,'entry:skip|r3'));
