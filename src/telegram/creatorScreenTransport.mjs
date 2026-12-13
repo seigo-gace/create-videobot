@@ -108,17 +108,19 @@ export function createVideoBotScreenTransport(telegramApi) {
         if(outcome!=='cannot_edit')throw new Error('WIZARD_ALBUM_EDIT_RESULT_UNKNOWN');
       }
     }
-    if(id!==null) {
+    // A prior album item must not be edited as text or retired on fallback.
+    const textId=id===panel.albumMessageId?null:id;
+    if(textId!==null) {
       try {
         await telegramApi('editMessageText',{
-          chat_id:chatId,message_id:id,text:panel.text,
+          chat_id:chatId,message_id:textId,text:panel.text,
           reply_markup:panel.reply_markup,
           ...(panel.entities?{entities:panel.entities}:{})
         });
-        return {messageId:id,replaced:true};
+        return {messageId:textId,replaced:true};
       } catch(error) {
         const result=editOutcome(error);
-        if(result==='already')return {messageId:id,replaced:true};
+        if(result==='already')return {messageId:textId,replaced:true};
         if(result!=='cannot_edit')throw new Error('WIZARD_EDIT_RESULT_UNKNOWN');
       }
     }
@@ -129,8 +131,8 @@ export function createVideoBotScreenTransport(telegramApi) {
     });
     if(!Number.isSafeInteger(sent?.message_id)||sent.message_id<=0)
       throw new Error('WIZARD_NEW_SCREEN_UNKNOWN');
-    if(!panel.retainPrevious&&id!==null&&id!==sent.message_id) {
-      try{await telegramApi('deleteMessage',{chat_id:chatId,message_id:id});}
+    if(!panel.retainPrevious&&textId!==null&&textId!==sent.message_id) {
+      try{await telegramApi('deleteMessage',{chat_id:chatId,message_id:textId});}
       catch{/* Non-fatal: old screen's revision is rejected by the state machine. */}
     }
     return {messageId:sent.message_id,replaced:false};

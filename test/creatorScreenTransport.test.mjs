@@ -171,3 +171,14 @@ test('unknown buyer preview edit does not duplicate messages',async()=>{
 });
 
 test('sales bold entities pass through and reject out-of-range spans',async()=>{const calls=[];const t=createVideoBotScreenTransport(async(method,args)=>{calls.push(args);return true;});const panel={text:'⭐ 残高：⭐7,000',entities:[{type:'bold',offset:0,length:'⭐ 残高：⭐7,000'.length}],reply_markup:{inline_keyboard:[]}};await t.show(33,101,panel);assert.deepEqual(calls[0].entities,panel.entities);await assert.rejects(()=>t.show(33,101,{...panel,entities:[{type:'bold',offset:0,length:999}]}),/invalid creator text links/);});
+
+test('legacy album screen never edits or deletes the album when caption is definitively refused',async()=>{
+ const calls=[],transport=createVideoBotScreenTransport(async(method,args)=>{
+  calls.push({method,args});
+  if(method==='editMessageCaption')throw Error('message cannot be edited');
+  if(method==='sendMessage')return {message_id:403};
+  throw Error('unexpected call '+method);
+ });
+ assert.deepEqual(await transport.show(33,311,{...panel,albumMessageId:311}),{messageId:403,replaced:false});
+ assert.deepEqual(calls.map(c=>c.method),['editMessageCaption','sendMessage']);
+});
