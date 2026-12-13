@@ -94,6 +94,7 @@ export async function publishVideoListing({
   if (typeof store.findOtherDelivery === 'function') {
     const other=await store.findOtherDelivery({listingId:listing.id,key});
     if (other) {
+      if(other.status!=='sent')throw new Error('PUBLISH_NEEDS_RECONCILE');
       const error=new Error('VIDEO_EXISTING_PUBLICATION_REQUIRES_EDIT');
       error.code='VIDEO_PUBLICATION_PRE_SEND_REJECTED';
       throw error;

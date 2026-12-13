@@ -277,3 +277,20 @@ test('new free gallery is two spoiler images plus one streaming video',async()=>
  assert.deepEqual(result.freeMessageIds,[10,11,12]);
  assert.equal(result.paidMessageId,13);
 });
+
+test('sending and ambiguous receipts refuse every automatic recovery port',async()=>{
+ for(const saleMode of ['paid_media','invoice'])for(const status of ['sending','needs_reconcile'])for(const freeMessageIds of [null,[10,11,14]]){
+  const d=deps({saleMode});d.store.map.set('sale001:1',{status,freeMessageIds,paidMessageId:null});
+  for(const name of ['reopenUnsent','reopenInvoiceAttach','abandonSupersededSending'])d.store[name]=async()=>{throw Error('unsafe recovery port invoked');};
+  await assert.rejects(()=>publishVideoListing(d),/PUBLISH_NEEDS_RECONCILE/);
+  assert.equal(d.calls.length,0);assert.equal((await d.store.read('sale001:1')).status,status);
+ }
+});
+test('unknown older listing revision blocks new claim, without abandoning or replaying it',async()=>{
+ for(const status of ['sending','needs_reconcile']){
+  const d=deps();d.listing.revision=2;d.store.findOtherDelivery=async()=>({key:'sale001:1',status});
+  d.store.abandonSupersededSending=async()=>{throw Error('unsafe recovery port invoked');};
+  await assert.rejects(()=>publishVideoListing(d),/PUBLISH_NEEDS_RECONCILE/);
+  assert.equal(d.calls.length,0);assert.equal(d.store.map.size,0);
+ }
+});
