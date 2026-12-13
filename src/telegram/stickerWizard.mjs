@@ -251,7 +251,11 @@ export function createStickerWizard({api,sessionStore,screenTransport,publishSti
     return {handled:true,revision,messageId:result.messageId};
   }
   async function deleteInputOrWarn(id,messageId){
-    try{if(dmCleanup)await dmCleanup.retire(id,messageId);else await api('deleteMessage',{chat_id:id,message_id:messageId});}
+    try{
+      const removed=dmCleanup?await dmCleanup.retire(id,messageId):
+        await api('deleteMessage',{chat_id:id,message_id:messageId});
+      if(removed!==true)throw Error('STICKER_INPUT_DELETE_NOT_CONFIRMED');
+    }
     catch{
       // TGtumbler common DM contract: do not claim that an undeleted input
       // has disappeared. Preserve previous guidance and the selected draft.
@@ -854,9 +858,9 @@ export function createStickerWizard({api,sessionStore,screenTransport,publishSti
         const mime=message.document?.mime_type;
         if(!fileId||size>20_000_000||
            (typeof mime==='string'&&/^(application\/pdf|audio\/|text\/)/i.test(mime)))
-          return persist(id,old,{screen:'sticker_replace_input',
+          return await persist(id,old,{screen:'sticker_replace_input',
             stickerHelp:'20MB以下のJPG・PNG・GIF・MP4・WebMを送ってください。'});
-        return persist(id,old,{screen:'sticker_replace_ready',
+        return await persist(id,old,{screen:'sticker_replace_ready',
           stickerReplaceFileId:fileId,stickerHelp:null});
       }finally{await deleteInputOrWarn(id,message.message_id);}
     }
@@ -865,8 +869,8 @@ export function createStickerWizard({api,sessionStore,screenTransport,publishSti
         const value=message.text?.trim();
         if(typeof value!=='string'||!value||value.length>
            (old.screen==='sticker_pack_title'?64:16)||/[\r\n]/.test(value))
-          return persist(id,old,{stickerHelp:'入力は1行で、指定の文字数以内にしてください。'});
-        return commitEdit(id,old,old.screen==='sticker_pack_title'
+          return await persist(id,old,{stickerHelp:'入力は1行で、指定の文字数以内にしてください。'});
+        return await commitEdit(id,old,old.screen==='sticker_pack_title'
           ?{action:'title',title:value}
           :{action:'emoji',stickerUniqueId:old.stickerSelectedItem?.file_unique_id,
             emoji:value});
@@ -876,27 +880,27 @@ export function createStickerWizard({api,sessionStore,screenTransport,publishSti
       const title=message.text?.trim();
       try{
         if(typeof title!=='string'||title.length<1||title.length>64||
-          /[\r\n]/.test(title))return persist(id,old,{screen:'sticker_title',
+          /[\r\n]/.test(title))return await persist(id,old,{screen:'sticker_title',
             stickerHelp:'パック名は1行の1〜64文字で入力してください。空欄や改行は使えません。'});
-        return persist(id,old,{screen:'sticker_input',stickerHelp:null,
+        return await persist(id,old,{screen:'sticker_input',stickerHelp:null,
           stickerDraft:{...old.stickerDraft,title}});
       }finally{await deleteInputOrWarn(id,message.message_id);}
     }
     if(old?.screen==='sticker_input'){
       const fileId=mediaFileId(message);
       try{
-        if(!fileId)return persist(id,old,{screen:'sticker_input',
+        if(!fileId)return await persist(id,old,{screen:'sticker_input',
           stickerHelp:'素材を認識できませんでした。写真・画像（JPG/PNG）・GIF・動画（MP4/WebM）を送ってください。PDFや文章だけでは作成できません。'});
         const mime=message.document?.mime_type;
         if(typeof mime==='string'&&(/^(application\/pdf|audio\/|text\/)/i.test(mime)))
-          return persist(id,old,{screen:'sticker_input',
+          return await persist(id,old,{screen:'sticker_input',
             stickerHelp:'このファイルは画像・動画ではありません。JPG・PNG・GIF・MP4・WebMの画像・動画を送ってください。'});
         const size=message.document?.file_size??message.animation?.file_size??
           message.video?.file_size??(Array.isArray(message.photo)?message.photo.at(-1)?.file_size:null);
         if(Number.isFinite(size)&&size>20_000_000)
-          return persist(id,old,{screen:'sticker_input',
+          return await persist(id,old,{screen:'sticker_input',
             stickerHelp:stickerHelp(new Error('STICKER_INPUT_SIZE_INVALID'))});
-        return persist(id,old,{screen:'sticker_ready',stickerHelp:null,
+        return await persist(id,old,{screen:'sticker_ready',stickerHelp:null,
           stickerDraft:{...old.stickerDraft,fileId}});
       }finally{await deleteInputOrWarn(id,message.message_id);}
     }
