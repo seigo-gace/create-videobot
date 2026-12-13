@@ -13,6 +13,13 @@ export function createCreatorPollingConsumer({telegramApi,handleTelegramWebhook,
     typeof pool?.query!=='function')
   throw Error('CREATOR_POLL_OWNER_DEPENDENCIES_MISSING');
  let ingressVerified=false;
+ // PostgreSQL bigint may arrive as a decimal string; reject null, NaN,
+ // fractional values and unsafe offsets instead of coercing them to zero.
+ function checkedOffset(raw,error){
+  const n=typeof raw==='number'?raw:typeof raw==='string'&&/^\d+$/.test(raw)?Number(raw):NaN;
+  if(!Number.isSafeInteger(n)||n<0||n>=Number.MAX_SAFE_INTEGER)throw Error(error);
+  return n;
+ }
  async function verifyIngress(){
   const x=await telegramApi('getWebhookInfo',{});
   if(!x||typeof x.url!=='string'||x.url!=='')
@@ -23,16 +30,17 @@ export function createCreatorPollingConsumer({telegramApi,handleTelegramWebhook,
  async function lastOffset(){
   const r=await pool.query(
     "SELECT last_update_id FROM videobot_poll_cursor WHERE consumer_id='createvdobot'");
-  return r.rows?.length?Number(r.rows[0].last_update_id):null;
+  if(!Array.isArray(r?.rows)||r.rows.length>1)throw Error('CREATOR_POLL_CURSOR_INVALID');
+  return r.rows.length?checkedOffset(r.rows[0]?.last_update_id,'CREATOR_POLL_CURSOR_INVALID'):null;
  }
  async function recordOffset(value){
-  if(!Number.isSafeInteger(value)||value<0)throw Error('CREATOR_POLL_OFFSET_INVALID');
+  checkedOffset(value,'CREATOR_POLL_OFFSET_INVALID');
   const r=await pool.query(`INSERT INTO videobot_poll_cursor(consumer_id,last_update_id)
     VALUES ('createvdobot',$1)
     ON CONFLICT(consumer_id) DO UPDATE SET
      last_update_id=GREATEST(videobot_poll_cursor.last_update_id,EXCLUDED.last_update_id),
      updated_at=NOW() RETURNING last_update_id`,[value]);
-  if(r.rowCount!==1||Number(r.rows?.[0]?.last_update_id)<value)
+  if(r?.rowCount!==1||r.rows?.length!==1||checkedOffset(r.rows[0]?.last_update_id,'CREATOR_POLL_OFFSET_NOT_DURABLE')<value)
     throw Error('CREATOR_POLL_OFFSET_NOT_DURABLE');
  }
  async function pollBatch({timeout=8}={}){
@@ -47,6 +55,16 @@ export function createCreatorPollingConsumer({telegramApi,handleTelegramWebhook,
       'purchased_paid_media']
   });
   if(!Array.isArray(updates))throw Error('CREATOR_POLL_RESPONSE_INVALID');
+  // Validate the entire response before any effect. A higher ID must not
+  // acknowledge an earlier unprocessed update in a malformed batch.
+  let previous=-1;
+  for(const update of updates){
+   const id=update?.update_id;
+   if(typeof id!=='number')throw Error('CREATOR_POLL_UPDATE_ID_INVALID');
+   checkedOffset(id,'CREATOR_POLL_UPDATE_ID_INVALID');
+   if(id<=previous)throw Error('CREATOR_POLL_UPDATE_ORDER_INVALID');
+   previous=id;
+  }
   let accepted=0,quarantined=0;
   for(const update of updates){
    const id=update?.update_id;
