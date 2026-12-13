@@ -78,7 +78,9 @@ export function createCreatorPollingConsumer({telegramApi,handleTelegramWebhook,
    if(buf.length>262144)throw Error('CREATOR_POLL_UPDATE_TOO_LARGE');
    if(ownerQueue&&creatorOwnerUpdate(update)!==null){
      // Persist before advancing offset; only one getUpdates poller exists.
-     await ownerQueue.enqueue(update);
+     const receipt=await ownerQueue.enqueue(update);
+     if(receipt?.enqueued!==true||receipt.updateId!==id)
+       throw Error('CREATOR_POLL_OWNER_QUEUE_NOT_DURABLE');
      await recordOffset(id);
      accepted++;
      continue;

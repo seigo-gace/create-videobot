@@ -135,14 +135,18 @@ export function createPostgresOwnerUpdateQueue(pool,{maxPending=1000}={}){
    const result=await handleTelegramWebhook({secretHeader:webhookSecret,body:payload});
    if(result?.accepted!==true||result.updateId!==job.id)
      throw Error('OWNER_JOB_NOT_ACCEPTED');
-   await completed(job);
-   return {hadWork:true,confirmed:true,jobKind:job.kind,updateId:job.id};
   }catch(err){
    // Do NOT replay a Telegram mutation with an uncertain outcome.
    await unknown(job);
    return {hadWork:true,needsReconcile:true,jobKind:job.kind,updateId:job.id,
      reason:err?.message==='WEBHOOK_UPDATE_NEEDS_RECONCILE'?'PREEXISTING_UNKNOWN':'HANDLER_RESULT_UNKNOWN'};
   }
+  // Admission has already durably completed this exact update. A queue
+  // completion write failure is not an unknown Telegram effect. Leave the
+  // running row for existing startup recover() (or its committed row if the
+  // response was lost); propagating the failure stops the worker safely.
+  await completed(job);
+  return {hadWork:true,confirmed:true,jobKind:job.kind,updateId:job.id};
  }
  return Object.freeze({enqueue,recover,claim,completed,unknown,runOne});
 }

@@ -114,7 +114,7 @@ test('durable media enqueue never blocks Telegram payment updates and commits cu
  };
  const poller=createCreatorPollingConsumer({
    telegramApi:api,pool,webhookSecret:'a'.repeat(32),
-   ownerQueue:{enqueue:async update=>{queued.push(update.update_id);return {enqueued:true};}},
+   ownerQueue:{enqueue:async update=>{queued.push(update.update_id);return {enqueued:true,updateId:update.update_id};}},
    handleTelegramWebhook:async({body})=>{
      const u=JSON.parse(body);handled.push(u.update_id);
      return {accepted:true,handled:true,updateId:u.update_id};
@@ -178,4 +178,19 @@ test('PostgreSQL decimal bigint cursor is accepted without losing precision',asy
  const r=await f.client.pollBatch({timeout:0});
  assert.equal(f.calls.find(x=>x.name==='getUpdates').params.offset,201);
  assert.equal(r.lastUpdateId,201);
+});
+
+test('owner queue acknowledgement must identify the exact persisted update before advancing the cursor',async()=>{
+ for(const receipt of [null,{}, {enqueued:false,updateId:101},{enqueued:true},{enqueued:true,updateId:102}]){
+  let writes=0,handled=0,enqueues=0;
+  const update={update_id:101,message:{chat:{id:9,type:'private'},from:{id:9},text:'owner DM'}};
+  const poller=createCreatorPollingConsumer({
+   telegramApi:async method=>method==='getWebhookInfo'?{url:''}:[update,{update_id:102}],
+   pool:{query:async sql=>{if(sql.startsWith('SELECT last_update_id'))return {rows:[]};writes++;throw Error('unexpected offset write');}},
+   ownerQueue:{enqueue:async()=>{enqueues++;return receipt;}},
+   handleTelegramWebhook:async()=>{handled++;},webhookSecret:'a'.repeat(32)
+  });
+  await assert.rejects(()=>poller.pollBatch({timeout:0}),/CREATOR_POLL_OWNER_QUEUE_NOT_DURABLE/);
+  assert.equal(enqueues,1);assert.equal(writes,0);assert.equal(handled,0);
+ }
 });
